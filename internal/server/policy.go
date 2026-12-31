@@ -13,7 +13,7 @@ import (
 var allowedRemoteServices = map[string]bool{
 	"lutron": true, "pool": true, "wiim": true, "messana": true,
 	"august": true, "ring": true, "nest": true, "c4": true, "lgtv": true, "atv": true, "adt": true, "unifi": true,
-	"awair": true, "kef": true, "avr": true,
+	"ha": true, "awair": true, "kef": true, "avr": true,
 }
 
 var allowedRemoteInfoCmds = map[string]bool{
@@ -78,6 +78,9 @@ func IsPhysicalEntryAction(args []string) bool {
 	svc := strings.ToLower(strings.TrimSpace(clean[0]))
 	sub := strings.ToLower(strings.TrimSpace(clean[1]))
 	switch svc {
+	case "ha":
+		// Even a scene or switch can indirectly operate a physical entry.
+		return sub == "run" || sub == "on" || sub == "off"
 	case "august":
 		return sub == "unlock" || sub == "unlatch"
 	case "ring":
