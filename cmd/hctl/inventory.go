@@ -534,7 +534,7 @@ func buildInventory() HouseInventory {
 		Configured: ha.IsConfigured(),
 		Commands: []string{
 			"hctl ha status [domain|entity_id] [--json]",
-			"hctl ha health [--json]",
+			"hctl ha health [domain] [--json]",
 			"hctl ha verify <entity_id=state> ... [--json]",
 			"hctl ha on|off <entity_id> [--json]",
 			"hctl ha run <script.id|scene.id> [--json]",

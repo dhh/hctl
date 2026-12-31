@@ -71,6 +71,17 @@ func TestHealthAndDiscovery(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("expected one request per read and offline cache, got %d", calls.Load())
 	}
+	out.Reset()
+	if err := run(t.Context(), []string{"health", "light", "--json"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want[:1]) {
+		t.Fatalf("unexpected domain health: %s", &out)
+	}
+	t.Setenv("HCTL_HA_CONTROL", "")
+	if cache, err := LoadCache(); err != nil || len(cache) != 3 || len(cache[1].Actions) != 0 {
+		t.Fatal("cached permissions survived revocation")
+	}
 	t.Setenv("HCTL_HA_TOKEN", "other")
 	if _, err := LoadCache(); !os.IsNotExist(err) {
 		t.Fatalf("shared cache across credentials: %v", err)

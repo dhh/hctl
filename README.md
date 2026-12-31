@@ -57,6 +57,7 @@ hctl ha sync                         # cache names and IDs for inventory and com
 hctl ha status light                 # live states by domain
 hctl ha status light.desk --json     # one entity, one direct request
 hctl ha health --json                # unavailable, unknown, or missing control targets
+hctl ha health light                 # narrow this to lights
 ```
 
 Reads cover lights, switches, fans, scenes, scripts, sensors, binary sensors,

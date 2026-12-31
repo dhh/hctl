@@ -37,17 +37,16 @@ func (c client) verify(ctx context.Context, args []string, out io.Writer, asJSON
 		checks[i] = check{ID: id, Expected: expected}
 	}
 
-	// /states also represents absent entities consistently for a single check.
-	states, err := c.states(ctx, "")
+	// Retain only the requested values, even on a large installation.
+	err := c.scan(ctx, "", func(s State) {
+		if j, ok := index[s.ID]; ok {
+			actual := s.State
+			checks[j].Actual = &actual
+			checks[j].Match = actual == checks[j].Expected
+		}
+	})
 	if err != nil {
 		return err
-	}
-	for i := range states {
-		s := &states[i]
-		if j, ok := index[s.ID]; ok {
-			checks[j].Actual = &s.State
-			checks[j].Match = s.State == checks[j].Expected
-		}
 	}
 	failed := 0
 	for _, ch := range checks {

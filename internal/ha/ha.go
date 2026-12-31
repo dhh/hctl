@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/dhh/hctl/internal/complete"
 	"github.com/dhh/hctl/internal/output"
@@ -17,7 +18,7 @@ import (
 
 const usage = `hctl ha sync
 hctl ha status [domain|entity_id]
-hctl ha health
+hctl ha health [domain]
 hctl ha verify <entity_id=state> ...
 hctl ha on|off <light.*|switch.*|fan.*>
 hctl ha run <scene.*|script.*>
@@ -53,19 +54,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "verify":
 		return c.verify(ctx, args[1:], out, asJSON)
 	case "status", "health":
-		if len(args) > 2 || (args[0] == "health" && len(args) != 1) {
+		if len(args) > 2 {
 			return errors.New(usage)
 		}
 		filter := ""
 		if len(args) == 2 {
 			filter = args[1]
 		}
-		states, err := c.states(ctx, filter)
+		states, err := c.list(ctx, filter, args[0] == "health")
 		if err != nil {
 			return err
-		}
-		if args[0] == "health" {
-			states = c.issues(states)
 		}
 		if asJSON {
 			return output.PrintJSON(out, states)
@@ -92,21 +90,35 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return errors.New(usage)
 }
 
-// A renamed or removed target disappears from /states entirely. Compare
-// against the explicit control list so a broken routine remains visible.
-func (c client) issues(states []State) []State {
-	missing := maps.Clone(c.control)
-	issues := []State{}
-	for _, s := range states {
-		delete(missing, s.ID)
-		if s.State == "unavailable" || s.State == "unknown" {
-			issues = append(issues, s)
+func (c client) list(ctx context.Context, filter string, health bool) ([]State, error) {
+	var missing map[string]bool
+	if health {
+		if strings.Contains(filter, ".") {
+			return nil, errors.New("health expects a domain, not an entity ID")
+		}
+		// A renamed target disappears from /states entirely.
+		missing = maps.Clone(c.control)
+	}
+	states := []State{}
+	err := c.scan(ctx, filter, func(s State) {
+		if health {
+			delete(missing, s.ID)
+			if s.State != "unavailable" && s.State != "unknown" {
+				return
+			}
+		}
+		states = append(states, s)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for id := range missing {
+		if filter == "" || domain(id) == filter {
+			states = append(states, State{Entity: Entity{ID: id}, State: "missing"})
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(missing)) {
-		issues = append(issues, State{Entity: Entity{ID: id}, State: "missing"})
-	}
-	return issues
+	slices.SortFunc(states, func(a, b State) int { return strings.Compare(a.ID, b.ID) })
+	return states, nil
 }
 
 func (c client) call(ctx context.Context, action, id string) error {
@@ -157,10 +169,12 @@ func Complete(args []string) {
 		return
 	}
 	var items []complete.Candidate
-	if args[0] == "status" || args[0] == "verify" {
+	if args[0] == "status" || args[0] == "verify" || args[0] == "health" {
 		entities, _ := LoadCache()
 		for _, e := range entities {
-			if args[0] == "verify" {
+			if args[0] == "health" {
+				items = append(items, complete.Candidate{Value: domain(e.ID)})
+			} else if args[0] == "verify" {
 				items = append(items, complete.Candidate{Value: e.ID + "=", Desc: e.Name})
 			} else {
 				items = append(items, complete.Candidate{Value: e.ID, Desc: e.Name}, complete.Candidate{Value: domain(e.ID)})

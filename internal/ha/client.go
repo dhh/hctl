@@ -162,14 +162,14 @@ func Sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	states, err := c.states(ctx, "")
+	entities := []Entity{}
+	err = c.scan(ctx, "", func(s State) {
+		entities = append(entities, s.Entity)
+	})
 	if err != nil {
 		return err
 	}
-	entities := make([]Entity, len(states))
-	for i, s := range states {
-		entities[i] = s.Entity
-	}
+	slices.SortFunc(entities, func(a, b Entity) int { return strings.Compare(a.ID, b.ID) })
 	return config.SaveCacheJSON(c.cacheName(), entities)
 }
 
@@ -187,55 +187,56 @@ func decodeState(dec *json.Decoder) (State, error) {
 		return State{}, errors.New("invalid Home Assistant state")
 	}
 	return State{
-		Entity: Entity{ID: row.ID, Name: row.Attrs.Name},
-		State:  *row.State, LastChanged: row.LastChanged, Unit: row.Attrs.Unit,
+		Entity:      Entity{ID: row.ID, Name: row.Attrs.Name},
+		State:       *row.State,
+		LastChanged: row.LastChanged,
+		Unit:        row.Attrs.Unit,
 	}, nil
 }
 
-func (c client) states(ctx context.Context, filter string) ([]State, error) {
+// scan streams a snapshot. Callers publish results only after the whole response validates.
+func (c client) scan(ctx context.Context, filter string, visit func(State)) error {
 	path := "states"
 	single := strings.Contains(filter, ".")
 	if filter != "" && (!readable(domain(filter)) || (single && !validID.MatchString(filter))) {
-		return nil, errors.New("unsupported Home Assistant domain or entity ID")
+		return errors.New("unsupported Home Assistant domain or entity ID")
 	}
 	if single {
 		path += "/" + filter
 	}
 	body, err := c.request(ctx, path, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer body.Close()
 	// Stream one entity at a time, retaining only selected fields.
 	dec := json.NewDecoder(io.LimitReader(body, 64<<20))
-	states := []State{}
 	if single {
 		s, err := decodeState(dec)
 		if err != nil || s.ID != filter {
-			return nil, errors.New("unexpected Home Assistant entity")
+			return errors.New("unexpected Home Assistant entity")
 		}
-		states = append(states, s)
+		visit(s)
 	} else {
 		if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-			return nil, errors.New("expected Home Assistant states array")
+			return errors.New("expected Home Assistant states array")
 		}
 		for dec.More() {
 			s, err := decodeState(dec)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			d := domain(s.ID)
 			if readable(d) && (filter == "" || filter == d) {
-				states = append(states, s)
+				visit(s)
 			}
 		}
 		if tok, err := dec.Token(); err != nil || tok != json.Delim(']') {
-			return nil, errors.New("incomplete Home Assistant states array")
+			return errors.New("incomplete Home Assistant states array")
 		}
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("unexpected data after Home Assistant states")
+		return errors.New("unexpected data after Home Assistant states")
 	}
-	slices.SortFunc(states, func(a, b State) int { return strings.Compare(a.ID, b.ID) })
-	return states, nil
+	return nil
 }
