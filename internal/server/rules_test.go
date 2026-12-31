@@ -179,11 +179,53 @@ func TestRulesAndTimelineHTTP(t *testing.T) {
 		t.Fatalf("save rule failed: %d %s", w.Code, w.Body.String())
 	}
 
+	req = httptest.NewRequest(http.MethodPost, "/api/rules", strings.NewReader(`{"name":"Sunset","trigger":"schedule","time":"18:25","alert_title":"New"}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("If-None-Match", "*")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusPreconditionFailed || re.List()[0].Trigger != "sun" {
+		t.Fatalf("would overwrite an existing rule: %d %s", w.Code, w.Body.String())
+	}
+
 	req = httptest.NewRequest(http.MethodPost, "/api/rules/toggle", strings.NewReader(`{"name":"sunset","enabled":false}`))
 	req.Header.Set("Authorization", "Bearer secret")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"enabled":false`) {
 		t.Fatalf("toggle rule failed: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestScheduledSceneChecksTargetsBeforeSaving(t *testing.T) {
+	t.Setenv("HCTL_HA_URL", "https://ha.invalid")
+	t.Setenv("HCTL_HA_TOKEN", "test-token")
+	t.Setenv("HCTL_HA_CONTROL", "light.desk")
+	t.Setenv("HCTL_HA_ACCESS", "")
+	engine, err := NewRuleEngine(t.TempDir(), nil, nil, nil, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := Rule{
+		Name:    "Evening",
+		Trigger: "schedule",
+		Time:    "18:00",
+		Steps:   [][]string{{"ha", "apply", "light.desk=35%"}},
+	}
+	if err := engine.Save(rule); err != nil {
+		t.Fatal(err)
+	}
+
+	// Changing the allowlist invalidates the saved step at execution time too.
+	t.Setenv("HCTL_HA_CONTROL", "light.hall")
+	if err := engine.Save(rule); err == nil {
+		t.Fatal("saved a scene with a revoked target")
+	}
+	res := RunRoutine(t.Context(), Routine{Steps: rule.Steps}, "test", func(context.Context, []string) (string, error) {
+		t.Fatal("dispatched a scene with a revoked target")
+		return "", nil
+	})
+	if res.OK {
+		t.Fatal("reported a rejected scene as successful")
 	}
 }

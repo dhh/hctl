@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,7 +116,16 @@ func (s *Store) GetRoutine(query string) (Routine, bool) {
 	return Routine{}, false
 }
 
-func (s *Store) SaveRoutine(r Routine) error {
+var errRoutineChanged = errors.New("routine already exists or changed; refresh and try again")
+
+func (r Routine) revision() string {
+	b, _ := json.Marshal(r)
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+}
+
+func (s *Store) SaveRoutine(r Routine) error { return s.saveRoutine(r, "", false) }
+
+func (s *Store) saveRoutine(r Routine, match string, create bool) error {
 	r.Name = strings.TrimSpace(r.Name)
 	if r.Name == "" {
 		return errors.New("routine name is required")
@@ -149,18 +159,26 @@ func (s *Store) SaveRoutine(r Routine) error {
 	updated := false
 	for i := range list {
 		if list[i].Slug == r.Slug {
+			if create || (match != "" && list[i].revision() != match) {
+				return errRoutineChanged
+			}
 			list[i] = r
 			updated = true
 			break
 		}
 	}
 	if !updated {
+		if match != "" {
+			return errRoutineChanged
+		}
 		list = append(list, r)
 	}
 	return s.saveRoutinesLocked(list)
 }
 
-func (s *Store) DeleteRoutine(query string) (bool, error) {
+func (s *Store) DeleteRoutine(query string) (bool, error) { return s.deleteRoutine(query, "") }
+
+func (s *Store) deleteRoutine(query, match string) (bool, error) {
 	qSlug := output.Slug(query)
 	if qSlug == "" {
 		return false, nil
@@ -175,12 +193,18 @@ func (s *Store) DeleteRoutine(query string) (bool, error) {
 	deleted := false
 	for _, r := range list {
 		if r.Slug == qSlug || strings.EqualFold(r.Name, strings.TrimSpace(query)) {
+			if match != "" && r.revision() != match {
+				return false, errRoutineChanged
+			}
 			deleted = true
 			continue
 		}
 		out = append(out, r)
 	}
 	if !deleted {
+		if match != "" {
+			return false, errRoutineChanged
+		}
 		return false, nil
 	}
 	return true, s.saveRoutinesLocked(out)
