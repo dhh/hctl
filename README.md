@@ -20,6 +20,7 @@ Single-binary, agent-friendly Go CLI and Tailscale house hub for smart-home cont
 | `hctl atv` | Apple TVs (Companion protocol via `pyatv`) |
 | `hctl adt` | ADT Pulse security alarm & door/window/motion sensors |
 | `hctl unifi` | Ubiquiti UniFi Network gateway, switches, APs & clients |
+| `hctl ha` | Home Assistant entity states, health, verification, lights, switches, fans, scenes & scripts |
 | `hctl awair` | Awair air quality monitors (CO₂, VOC, PM2.5 via Local API) |
 | `hctl kef` | KEF W2 local speakers (LSX II, LS50W II, LS60) |
 | `hctl avr` | Integra / Onkyo AV receivers (local eISCP) |
@@ -41,6 +42,48 @@ Run a single command to discover every configured service, room, light, shade, d
 hctl inventory --json
 hctl skill install     # installs SKILL.md into ~/.agents/skills/hctl and links Claude/Codex/Gemini
 ```
+
+## Home Assistant
+
+Reuse scripts and scenes already defined in Home Assistant. Set the base URL
+and a long-lived access token from your Home Assistant profile on the machine
+running the commands (the hub for remote use). Prefer HTTPS or an encrypted
+private network. The token may be an `op://` reference.
+
+```bash
+export HCTL_HA_URL=https://home.example.org
+export HCTL_HA_TOKEN=op://Private/HomeAssistant/token
+hctl ha sync                         # cache names and IDs for inventory and completion
+hctl ha status light                 # live states by domain
+hctl ha status light.desk --json     # one entity, one direct request
+hctl ha health --json                # unavailable, unknown, or missing control targets
+hctl ha health light                 # narrow this to lights
+```
+
+Reads cover lights, switches, fans, scenes, scripts, sensors, binary sensors,
+climate and media players. Hub clients can see these names and states. Health
+shows HA's last state change where available. An unknown value can be normal,
+for example a scene that has never run. A missing target is absent from the
+current snapshot and may have been renamed or become inaccessible.
+
+Writes are off by default. Grant only exact IDs you trust every hub client
+and routine to operate. Review scripts, scenes and groups for indirect effects
+such as opening a door. No wildcards, arbitrary service calls or script parameters.
+
+```bash
+export HCTL_HA_CONTROL=light.desk,switch.lamp,scene.reading,script.movie
+hctl ha on light.desk
+hctl ha off switch.lamp
+hctl ha run scene.reading
+hctl ha run script.movie
+# Once the script has had time to finish, check its effects in one snapshot.
+hctl ha verify light.desk=off media_player.tv=on --json
+```
+
+A successful service call means HA accepted the request. `verify` checks exact
+state strings once, in argument order, and exits nonzero on mismatch or missing
+entities (`actual: null`). It never retries actions. The allowlist applies to
+hctl commands only. Protect the underlying HA token separately.
 
 ## Multi-House Tailscale Hub
 
