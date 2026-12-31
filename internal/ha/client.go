@@ -119,8 +119,9 @@ func readable(d string) bool {
 
 // Entity is the discovery cache. Never persist live values or raw attributes.
 type Entity struct {
-	ID   string `json:"entity_id"`
-	Name string `json:"name,omitempty"`
+	ID      string   `json:"entity_id"`
+	Name    string   `json:"name,omitempty"`
+	Actions []string `json:"actions,omitempty"`
 }
 
 type State struct {
@@ -142,7 +143,18 @@ func LoadCache() ([]Entity, error) {
 	}
 	var entities []Entity
 	err = config.LoadCacheJSON(c.cacheName(), &entities)
-	return entities, err
+	if err != nil {
+		return nil, err
+	}
+	// Apply current permissions at read time, even when the cache predates a change.
+	for i, e := range entities {
+		if c.control[e.ID] {
+			entities[i].Actions = actions(domain(e.ID))
+		} else {
+			entities[i].Actions = nil
+		}
+	}
+	return entities, nil
 }
 
 func Sync(ctx context.Context) error {

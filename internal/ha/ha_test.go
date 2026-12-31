@@ -65,7 +65,7 @@ func TestHealthAndDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache, err := LoadCache()
-	if err != nil || !reflect.DeepEqual(cache, []Entity{{"light.desk", "Desk"}, {"script.movie", ""}, {"sensor.temp", ""}}) {
+	if err != nil || !reflect.DeepEqual(cache, []Entity{{ID: "light.desk", Name: "Desk"}, {ID: "script.movie", Actions: []string{"run"}}, {ID: "sensor.temp"}}) {
 		t.Fatalf("cache: %+v, %v", cache, err)
 	}
 	if calls.Load() != 2 {
@@ -198,5 +198,36 @@ func TestRejectBeforeDispatch(t *testing.T) {
 	cancel()
 	if err := Sync(ctx); err == nil {
 		t.Error("ignored cancellation")
+	}
+}
+
+func TestVerifyOneSnapshot(t *testing.T) {
+	var calls atomic.Int32
+	setup(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != "GET" || r.URL.Path != "/prefix/api/states" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, snapshot)
+	})
+	var out bytes.Buffer
+	err := run(t.Context(), []string{"verify", "script.movie=off", "switch.gone=off", "light.desk=on", "--json"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "2 of 3") || calls.Load() != 1 {
+		t.Fatalf("verification: %v, calls %d", err, calls.Load())
+	}
+	var got []check
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got) != 3 || !got[0].Match || got[1].Actual != nil || got[2].Actual == nil || *got[2].Actual != "unavailable" {
+		t.Fatalf("result: %s", out.String())
+	}
+	if err := run(t.Context(), []string{"verify", "script.movie=off"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"verify"}, {"verify", "light.desk="}, {"verify", "light.desk=on", "light.desk=off"}, {"verify", "lock.front=open"}} {
+		if err := run(t.Context(), args, io.Discard); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Error("unexpected request during validation")
 	}
 }

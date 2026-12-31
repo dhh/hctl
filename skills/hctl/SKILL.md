@@ -6,10 +6,11 @@ description: |
   Jandy iAquaLink pool and spa/jacuzzi; WiiM multiroom speakers; August smart locks;
   Ring doorbells, cameras, snapshots, gate controllers, and modes; Google Home / Nest
   cameras and events; Ubiquiti UniFi Network switches, APs, Wi-Fi, PoE, and clients;
-  Control4 AV rooms and automation; LG webOS TVs; Apple TVs; and ADT Pulse security
+  Home Assistant entities, scripts and scenes; Control4 AV rooms and automation; LG webOS TVs; Apple TVs; and ADT Pulse security
   alarm & sensors. Use for ANY home automation, room, device, network, or house status request.
 triggers:
   - hctl
+  - home assistant
   - lights
   - light
   - dim
@@ -65,7 +66,7 @@ triggers:
    ```bash
    hctl inventory --json
    ```
-   This returns every configured service (`lutron`, `pool`, `wiim`, `messana`, `august`, `ring`, `nest`, `unifi`, `c4`, `lgtv`, `atv`, `adt`), all cached room/device/schedule slugs, and exact command syntax.
+   This returns every configured service (`lutron`, `pool`, `wiim`, `messana`, `august`, `ring`, `nest`, `unifi`, `ha`, `c4`, `lgtv`, `atv`, `adt`), all cached room/device/schedule slugs, and exact command syntax.
    - If a device or service was recently added, refresh caches with `hctl inventory --sync --json`.
    - For detailed syntax of any service, run `hctl <service> help`.
    - Run `hctl doctor` to verify hub reachability, caches, and services.
@@ -78,6 +79,7 @@ triggers:
 
 ## Service Notes
 
+- **Home Assistant:** `hctl ha status [domain|entity_id] --json` reads live states. `hctl ha health --json` lists unavailable, unknown and missing control targets. Use only exact IDs with the requested action in `ha.entities[].actions` from inventory. Use `ha on|off <entity_id>` for lights, switches and fans or `ha run <entity_id>` for scripts and scenes. Confirm physical-entry intent before any indirect action. Acceptance does not establish completion. Check effects with `hctl ha verify light.desk=off media_player.tv=on --json` and report mismatches without replaying the action.
 - **Lutron:** Lights and shades accept room slugs or `room/device` slugs (e.g. `office/ceiling`). Contact closures (`hctl lutron ccos`) control physical doors/gates like `garage-door` and `car-gate` via `hctl lutron cco trigger <exact-slug>` (generic `lutron set` excludes CCOs and `cco trigger` rejects ambiguous targets).
 - **Messana:** `hctl messana set <zone|all> <temp|+N|-N> [--heat|--cool]` automatically pauses an active schedule so the override sticks (pass `--keep-schedule` to leave the schedule running). Analyze recorded temperature, duty cycle, and overshoot with `hctl messana history [zone,...] [--range 6h|24h|7d|30d] [--csv|--json]`.
 - **Pool:** `hctl pool status|light|pump|heater|temp|aux|scene` refuses blind toggles when the controller is offline.

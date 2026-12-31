@@ -18,6 +18,7 @@ import (
 const usage = `hctl ha sync
 hctl ha status [domain|entity_id]
 hctl ha health
+hctl ha verify <entity_id=state> ...
 hctl ha on|off <light.*|switch.*|fan.*>
 hctl ha run <scene.*|script.*>
 
@@ -49,6 +50,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
+	case "verify":
+		return c.verify(ctx, args[1:], out, asJSON)
 	case "status", "health":
 		if len(args) > 2 || (args[0] == "health" && len(args) != 1) {
 			return errors.New(usage)
@@ -138,6 +141,7 @@ func Complete(args []string) {
 		complete.Print(os.Stdout, prefix, []complete.Candidate{
 			{Value: "sync", Desc: "Refresh entity names"},
 			{Value: "status", Desc: "Read live states"},
+			{Value: "verify", Desc: "Check expected states in one snapshot"},
 			{Value: "health", Desc: "Unavailable, unknown and missing targets"},
 			{Value: "on", Desc: "Turn on"},
 			{Value: "off", Desc: "Turn off"},
@@ -145,7 +149,7 @@ func Complete(args []string) {
 		})
 		return
 	}
-	if len(args) != 2 {
+	if len(args) != 2 && args[0] != "verify" {
 		return
 	}
 	c, err := newClient()
@@ -153,10 +157,14 @@ func Complete(args []string) {
 		return
 	}
 	var items []complete.Candidate
-	if args[0] == "status" {
+	if args[0] == "status" || args[0] == "verify" {
 		entities, _ := LoadCache()
 		for _, e := range entities {
-			items = append(items, complete.Candidate{Value: e.ID, Desc: e.Name}, complete.Candidate{Value: domain(e.ID)})
+			if args[0] == "verify" {
+				items = append(items, complete.Candidate{Value: e.ID + "=", Desc: e.Name})
+			} else {
+				items = append(items, complete.Candidate{Value: e.ID, Desc: e.Name}, complete.Candidate{Value: domain(e.ID)})
+			}
 		}
 	} else {
 		for id := range c.control {
