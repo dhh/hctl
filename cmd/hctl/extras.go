@@ -82,6 +82,7 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 		{"atv", inv.ATV.Configured, inv.ATV.Cached},
 		{"adt", inv.ADT.Configured, inv.ADT.Cached},
 		{"unifi", inv.UniFi.Configured, inv.UniFi.Cached},
+		{"ha", inv.HA.Configured, inv.HA.Cached},
 		{"awair", inv.Awair.Configured, inv.Awair.Cached},
 		{"kef", inv.KEF.Configured, inv.KEF.Cached},
 		{"avr", inv.AVR.Configured, inv.AVR.Cached},
