@@ -27,20 +27,10 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 
 	// 1. Hub / mode check
 	if !forceLocal {
-		var h remote.House
-		var ok bool
-		if houseOverride != "" {
-			var err error
-			h, _, err = remote.HouseBySlug(houseOverride)
-			if err != nil {
-				checks = append(checks, doctorCheck{Name: "hub", Status: "fail", Detail: err.Error()})
-			} else {
-				ok = true
-			}
-		} else {
-			h, ok = remote.ActiveHouse()
-		}
-		if ok {
+		h, _, err := remote.ResolveHouse(houseOverride)
+		if err != nil {
+			checks = append(checks, doctorCheck{Name: "hub", Status: "fail", Detail: err.Error()})
+		} else if h.URL != "" {
 			info, dur, err := remote.CheckHub(ctx, h)
 			if err != nil {
 				checks = append(checks, doctorCheck{Name: "hub:" + h.Name, Status: "fail", Detail: fmt.Sprintf("%s unreachable: %v", h.URL, err)})
@@ -82,9 +72,13 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 		{"atv", inv.ATV.Configured, inv.ATV.Cached},
 		{"adt", inv.ADT.Configured, inv.ADT.Cached},
 		{"unifi", inv.UniFi.Configured, inv.UniFi.Cached},
+		{"ha", inv.HA.Configured, inv.HA.Cached},
 		{"awair", inv.Awair.Configured, inv.Awair.Cached},
 		{"kef", inv.KEF.Configured, inv.KEF.Cached},
 		{"avr", inv.AVR.Configured, inv.AVR.Cached},
+		{"roku", inv.Roku.Configured, len(inv.Roku.Devices) > 0},
+		{"sonos", inv.Sonos.Configured, len(inv.Sonos.Devices) > 0},
+		{"heos", inv.HEOS.Configured, len(inv.HEOS.Devices) > 0},
 	}
 	readyCount := 0
 	for _, sc := range svcChecks {

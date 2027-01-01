@@ -19,12 +19,14 @@ import (
 	"github.com/dhh/hctl/internal/awair"
 	"github.com/dhh/hctl/internal/c4"
 	"github.com/dhh/hctl/internal/complete"
+	"github.com/dhh/hctl/internal/ha"
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
 	"github.com/dhh/hctl/internal/messana"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/output"
+	"github.com/dhh/hctl/internal/player"
 	"github.com/dhh/hctl/internal/pool"
 	"github.com/dhh/hctl/internal/remote"
 	"github.com/dhh/hctl/internal/ring"
@@ -59,9 +61,15 @@ var services = []service{
 	{name: "atv", desc: "Apple TVs (Companion via pyatv)", configured: atv.IsConfigured, run: atv.Run, complete: atv.Complete},
 	{name: "adt", desc: "ADT Pulse security alarm & sensors", configured: adt.IsConfigured, run: adt.Run, complete: adt.Complete},
 	{name: "unifi", desc: "Ubiquiti UniFi Network gateway, switches, APs & clients", configured: unifi.IsConfigured, run: unifi.Run, complete: unifi.Complete},
+	{name: "garage", desc: "Garage doors via Home Assistant", configured: ha.IsConfigured, run: ha.Garage.Run, complete: ha.Garage.Complete},
+	{name: "locks", desc: "Door locks via Home Assistant", configured: ha.IsConfigured, run: ha.Locks.Run, complete: ha.Locks.Complete},
+	{name: "ha", desc: "Home Assistant states, lights, switches, fans, scripts & scenes", configured: ha.IsConfigured, run: ha.Run, complete: ha.Complete},
 	{name: "awair", desc: "Awair air quality monitors (CO2, VOC, PM2.5, Local API)", configured: awair.IsConfigured, run: awair.Run, complete: awair.Complete},
 	{name: "kef", desc: "KEF W2 local speakers (LSX II, LS50W II, LS60)", configured: kef.IsConfigured, run: kef.Run, complete: kef.Complete},
 	{name: "avr", desc: "Integra / Onkyo AV receivers (local eISCP)", configured: avr.IsConfigured, run: avr.Run, complete: avr.Complete},
+	{name: "roku", desc: "Roku streaming players and TVs (local ECP)", configured: player.Roku.IsConfigured, run: player.Roku.Run, complete: player.Roku.Complete},
+	{name: "sonos", desc: "Sonos speakers (local UPnP)", configured: player.Sonos.IsConfigured, run: player.Sonos.Run, complete: player.Sonos.Complete},
+	{name: "heos", desc: "Denon and Marantz players (local HEOS CLI)", configured: player.HEOS.IsConfigured, run: player.HEOS.Run, complete: player.HEOS.Complete},
 }
 
 func findService(name string) *service {
@@ -111,11 +119,14 @@ func main() {
 parsedFlags:
 
 	if len(args) > 0 && args[0] == "__complete" {
-		if !forceLocal {
-			if h, ok := resolveTargetHouse(houseOverride); ok && len(args) > 1 && !isLocalOnlyCmd(args[1]) {
-				if remote.CompleteRemote(ctx, h, args[1:]) {
-					return
-				}
+		if !forceLocal && len(args) > 1 && !isLocalOnlyCmd(args[1]) {
+			h, _, err := remote.ResolveHouse(houseOverride)
+			if err != nil {
+				return
+			}
+			if h.URL != "" {
+				remote.CompleteRemote(ctx, h, args[1:])
+				return
 			}
 		}
 		handleComplete(args[1:])
@@ -169,14 +180,9 @@ parsedFlags:
 
 	// If targeting a remote house (--house or active house), proxy transparently over Tailscale HTTPS.
 	if !forceLocal {
-		if houseOverride != "" {
-			h, _, err := remote.HouseBySlug(houseOverride)
-			exitIfErr(err, args[1:])
-			code, err := remote.Exec(ctx, h, args)
-			exitIfErr(err, args[1:])
-			os.Exit(code)
-		}
-		if h, ok := remote.ActiveHouse(); ok {
+		h, _, err := remote.ResolveHouse(houseOverride)
+		exitIfErr(err, args[1:])
+		if h.URL != "" {
 			code, err := remote.Exec(ctx, h, args)
 			exitIfErr(err, args[1:])
 			os.Exit(code)
@@ -233,16 +239,6 @@ parsedFlags:
 
 	output.PrintError(fmt.Errorf("unknown service %q (run 'hctl help')", args[0]), false)
 	os.Exit(1)
-}
-
-func resolveTargetHouse(houseOverride string) (remote.House, bool) {
-	if houseOverride != "" {
-		if h, _, err := remote.HouseBySlug(houseOverride); err == nil {
-			return h, true
-		}
-		return remote.House{}, false
-	}
-	return remote.ActiveHouse()
 }
 
 func printOverview(asJSON bool) {

@@ -14,12 +14,14 @@ import (
 	"github.com/dhh/hctl/internal/awair"
 	"github.com/dhh/hctl/internal/c4"
 	"github.com/dhh/hctl/internal/config"
+	"github.com/dhh/hctl/internal/ha"
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
 	"github.com/dhh/hctl/internal/messana"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/output"
+	"github.com/dhh/hctl/internal/player"
 	"github.com/dhh/hctl/internal/pool"
 	"github.com/dhh/hctl/internal/ring"
 	"github.com/dhh/hctl/internal/unifi"
@@ -39,9 +41,13 @@ type HouseInventory struct {
 	ATV        ATVInventory      `json:"atv"`
 	ADT        ADTInventory      `json:"adt"`
 	UniFi      UniFiInventory    `json:"unifi"`
+	HA         HAInventory       `json:"ha"`
 	Awair      AwairInventory    `json:"awair"`
 	KEF        KEFInventory      `json:"kef"`
 	AVR        AVRInventory      `json:"avr"`
+	Roku       player.Inventory  `json:"roku"`
+	Sonos      player.Inventory  `json:"sonos"`
+	HEOS       player.Inventory  `json:"heos"`
 	SyncErrors map[string]string `json:"sync_errors,omitempty"`
 }
 
@@ -157,6 +163,13 @@ type UniFiInventory struct {
 	WiFi       []unifi.WiFiBroadcast `json:"wifi,omitempty"`
 }
 
+type HAInventory struct {
+	Configured bool        `json:"configured"`
+	Cached     bool        `json:"cached"`
+	Commands   []string    `json:"commands"`
+	Entities   []ha.Entity `json:"entities,omitempty"`
+}
+
 type AwairInventory struct {
 	Configured bool            `json:"configured"`
 	Cached     bool            `json:"cached"`
@@ -244,6 +257,9 @@ func runInventory(ctx context.Context, args []string) error {
 		}
 		if unifi.IsConfigured() {
 			run("unifi", func() error { return unifi.Sync(ctx) })
+		}
+		if ha.IsConfigured() {
+			run("ha", func() error { return ha.Sync(ctx) })
 		}
 		if awair.IsConfigured() || unifi.IsConfigured() {
 			run("awair", func() error { _, err := awair.Sync(ctx); return err })
@@ -518,6 +534,26 @@ func buildInventory() HouseInventory {
 		inv.UniFi.WiFi = uc.WiFi
 	}
 
+	inv.HA = HAInventory{
+		Configured: ha.IsConfigured(),
+		Commands: []string{
+			"hctl ha status [domain|entity_id] [--json]",
+			"hctl ha health [domain] [--json]",
+			"hctl ha diagnose [--json]",
+			"hctl ha schedules [--json]",
+			"hctl ha apply light.id=35% switch.id=off [--json]",
+			"hctl garage status | hctl garage open|close cover.id --confirm",
+			"hctl locks status | hctl locks lock|unlock lock.id --confirm",
+			"hctl ha verify <entity_id=state> ... [--json]",
+			"hctl ha on|off <entity_id> [--json]",
+			"hctl ha run <script.id|scene.id> [--json]",
+		},
+	}
+	if entities, err := ha.LoadCache(); err == nil {
+		inv.HA.Cached = true
+		inv.HA.Entities = entities
+	}
+
 	inv.Awair = AwairInventory{
 		Configured: awair.IsConfigured(),
 		Commands: []string{
@@ -556,6 +592,9 @@ func buildInventory() HouseInventory {
 		inv.AVR.Receivers = recs
 	}
 
+	inv.Roku = player.Roku.Inventory()
+	inv.Sonos = player.Sonos.Inventory()
+	inv.HEOS = player.HEOS.Inventory()
 	return inv
 }
 
@@ -690,6 +729,11 @@ func printInventoryHuman(inv HouseInventory) {
 			inv.UniFi.SiteName, len(inv.UniFi.Devices), len(inv.UniFi.Networks), len(inv.UniFi.WiFi))
 	}
 
+	fmt.Printf("\nHOME ASSISTANT [%s]\n", statusTag(inv.HA.Configured, inv.HA.Cached))
+	if inv.HA.Cached {
+		fmt.Printf("  %d entities (hctl ha status)\n", len(inv.HA.Entities))
+	}
+
 	fmt.Printf("\nAWAIR [%s]\n", statusTag(inv.Awair.Configured, inv.Awair.Cached))
 	if inv.Awair.Cached {
 		var names []string
@@ -715,6 +759,21 @@ func printInventoryHuman(inv HouseInventory) {
 			names = append(names, fmt.Sprintf("%s (%s %s @ %s)", r.Slug, r.Brand, r.Model, r.IP))
 		}
 		fmt.Printf("  %d receivers: %s\n", len(names), strings.Join(names, ", "))
+	}
+
+	for _, group := range []struct {
+		name      string
+		inventory player.Inventory
+	}{
+		{"ROKU", inv.Roku}, {"SONOS", inv.Sonos}, {"HEOS", inv.HEOS},
+	} {
+		if !group.inventory.Configured {
+			continue
+		}
+		fmt.Printf("\n%s [ready]\n", group.name)
+		for _, d := range group.inventory.Devices {
+			fmt.Printf("  %s (%s)\n", d.Slug, d.IP)
+		}
 	}
 
 	fmt.Println("\nTip: run 'hctl inventory --json' for full agent-ready device slugs and command syntax.")
