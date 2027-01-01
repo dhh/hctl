@@ -294,12 +294,15 @@
       state.camId = state.cams[0].id;
     }
 
-    // Doors & Gates (Lutron CCOs + August locks + MyQ garage doors)
+    // Doors & Gates (MyQ live garage doors + Lutron CCOs + August locks)
     const doors = [];
+    const myqSlugs = new Set();
     for (const d of (inv.myq?.doors || [])) {
+      myqSlugs.add(d.slug);
       doors.push({ id: 'myq:' + d.slug, kind: 'myq', slug: d.slug, name: d.name, status: 'closed', primary: true });
     }
     for (const cco of (inv.lutron?.doors_and_gates || [])) {
+      if (myqSlugs.has(cco)) continue;
       doors.push({ id: 'cco:' + cco, kind: 'cco', slug: cco, name: titleize(cco), primary: PRIMARY_DOOR_RE.test(cco) });
     }
     for (const lk of (inv.august?.locks || [])) {
