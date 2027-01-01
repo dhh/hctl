@@ -14,6 +14,7 @@ import (
 	"github.com/dhh/hctl/internal/awair"
 	"github.com/dhh/hctl/internal/c4"
 	"github.com/dhh/hctl/internal/config"
+	"github.com/dhh/hctl/internal/ha"
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
@@ -40,6 +41,7 @@ type HouseInventory struct {
 	ATV        ATVInventory      `json:"atv"`
 	ADT        ADTInventory      `json:"adt"`
 	UniFi      UniFiInventory    `json:"unifi"`
+	HA         HAInventory       `json:"ha"`
 	Awair      AwairInventory    `json:"awair"`
 	KEF        KEFInventory      `json:"kef"`
 	AVR        AVRInventory      `json:"avr"`
@@ -161,6 +163,13 @@ type UniFiInventory struct {
 	WiFi       []unifi.WiFiBroadcast `json:"wifi,omitempty"`
 }
 
+type HAInventory struct {
+	Configured bool        `json:"configured"`
+	Cached     bool        `json:"cached"`
+	Commands   []string    `json:"commands"`
+	Entities   []ha.Entity `json:"entities,omitempty"`
+}
+
 type AwairInventory struct {
 	Configured bool            `json:"configured"`
 	Cached     bool            `json:"cached"`
@@ -248,6 +257,9 @@ func runInventory(ctx context.Context, args []string) error {
 		}
 		if unifi.IsConfigured() {
 			run("unifi", func() error { return unifi.Sync(ctx) })
+		}
+		if ha.IsConfigured() {
+			run("ha", func() error { return ha.Sync(ctx) })
 		}
 		if awair.IsConfigured() || unifi.IsConfigured() {
 			run("awair", func() error { _, err := awair.Sync(ctx); return err })
@@ -522,6 +534,26 @@ func buildInventory() HouseInventory {
 		inv.UniFi.WiFi = uc.WiFi
 	}
 
+	inv.HA = HAInventory{
+		Configured: ha.IsConfigured(),
+		Commands: []string{
+			"hctl ha status [domain|entity_id] [--json]",
+			"hctl ha health [domain] [--json]",
+			"hctl ha diagnose [--json]",
+			"hctl ha schedules [--json]",
+			"hctl ha apply light.id=35% switch.id=off [--json]",
+			"hctl garage status | hctl garage open|close cover.id --confirm",
+			"hctl locks status | hctl locks lock|unlock lock.id --confirm",
+			"hctl ha verify <entity_id=state> ... [--json]",
+			"hctl ha on|off <entity_id> [--json]",
+			"hctl ha run <script.id|scene.id> [--json]",
+		},
+	}
+	if entities, err := ha.LoadCache(); err == nil {
+		inv.HA.Cached = true
+		inv.HA.Entities = entities
+	}
+
 	inv.Awair = AwairInventory{
 		Configured: awair.IsConfigured(),
 		Commands: []string{
@@ -695,6 +727,11 @@ func printInventoryHuman(inv HouseInventory) {
 	if inv.UniFi.Cached {
 		fmt.Printf("  Site: %s | %d devices, %d networks, %d Wi-Fi SSIDs\n",
 			inv.UniFi.SiteName, len(inv.UniFi.Devices), len(inv.UniFi.Networks), len(inv.UniFi.WiFi))
+	}
+
+	fmt.Printf("\nHOME ASSISTANT [%s]\n", statusTag(inv.HA.Configured, inv.HA.Cached))
+	if inv.HA.Cached {
+		fmt.Printf("  %d entities (hctl ha status)\n", len(inv.HA.Entities))
 	}
 
 	fmt.Printf("\nAWAIR [%s]\n", statusTag(inv.Awair.Configured, inv.Awair.Cached))
