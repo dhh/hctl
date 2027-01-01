@@ -14,6 +14,8 @@ func TestValidateExecArgsAllowlist(t *testing.T) {
 		{"lutron", "light", "set", "office", "30"},
 		{"messana", "set", "master-bedroom", "72"},
 		{"adt", "status"},
+		{"ha", "status", "light"},
+		{"ha", "run", "script.movie"},
 		{"inventory", "--json"},
 		{"audit", "--limit", "10"},
 	}
@@ -29,6 +31,7 @@ func TestValidateExecArgsAllowlist(t *testing.T) {
 		{"skill", "install", "--dir", "/tmp/pwn"},
 		{"ring", "snapshot", "front", "-o", "/tmp/evil.jpg"},
 		{"ring", "login"},
+		{"ha", "-j", "raw", "services/lock/unlock"},
 		{"lutron", "watch"},
 		{"arbitrary-plugin", "run"},
 		{"connect", "evil", "https://evil.example", "tok"},
@@ -56,6 +59,9 @@ func TestValidateExecArgsAllowlist(t *testing.T) {
 
 func TestIsPhysicalEntryAction(t *testing.T) {
 	sensitive := [][]string{
+		{"ha", "-j", "run", "script.movie"},
+		{"ha", "on", "switch.porch"},
+		{"ha", "off", "fan.office"},
 		{"lutron", "cco", "trigger", "42"},
 		{"lutron", "door", "trigger", "car-gate"},
 		{"august", "unlock", "front-door"},
