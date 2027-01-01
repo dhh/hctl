@@ -19,9 +19,12 @@ import (
 const usage = `hctl ha sync
 hctl ha status [domain|entity_id]
 hctl ha health [domain]
+hctl ha diagnose
+hctl ha schedules
 hctl ha verify <entity_id=state> ...
 hctl ha on|off <light.*|switch.*|fan.*>
 hctl ha run <scene.*|script.*>
+hctl ha apply light.id=35% switch.id=off
 
 Set HCTL_HA_URL and HCTL_HA_TOKEN. Writes require exact entity IDs in
 HCTL_HA_CONTROL (comma-separated). All commands accept --json.`
@@ -51,6 +54,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
+	case "apply":
+		return c.apply(ctx, args[1:], out, asJSON)
+	case "schedules":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return c.schedules(ctx, out, asJSON)
+	case "diagnose":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return diagnose(ctx, out, asJSON)
 	case "verify":
 		return c.verify(ctx, args[1:], out, asJSON)
 	case "status", "health":
@@ -90,6 +105,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return errors.New(usage)
 }
 
+func (c client) configuredTargets() map[string]bool {
+	ids := make(map[string]bool, len(c.control)+len(c.access))
+	maps.Copy(ids, c.control)
+	maps.Copy(ids, c.access)
+	return ids
+}
+
 func (c client) list(ctx context.Context, filter string, health bool) ([]State, error) {
 	var missing map[string]bool
 	if health {
@@ -97,7 +119,7 @@ func (c client) list(ctx context.Context, filter string, health bool) ([]State, 
 			return nil, errors.New("health expects a domain, not an entity ID")
 		}
 		// A renamed target disappears from /states entirely.
-		missing = maps.Clone(c.control)
+		missing = c.configuredTargets()
 	}
 	states := []State{}
 	err := c.scan(ctx, filter, func(s State) {
@@ -122,15 +144,28 @@ func (c client) list(ctx context.Context, filter string, health bool) ([]State, 
 }
 
 func (c client) call(ctx context.Context, action, id string) error {
-	service := "turn_on"
-	if action == "off" {
+	var service string
+	switch action {
+	case "on", "run":
+		service = "turn_on"
+	case "off":
 		service = "turn_off"
+	case "lock", "unlock":
+		service = action
+	case "open", "close":
+		service = action + "_cover"
+	default:
+		return errors.New("unsupported service action")
 	}
-	payload, err := json.Marshal(map[string]string{"entity_id": id})
+	return c.postService(ctx, domain(id)+"/"+service, map[string]string{"entity_id": id})
+}
+
+func (c client) postService(ctx context.Context, path string, dataIn any) error {
+	payload, err := json.Marshal(dataIn)
 	if err != nil {
 		return err
 	}
-	body, err := c.request(ctx, "services/"+domain(id)+"/"+service, bytes.NewReader(payload))
+	body, err := c.request(ctx, "services/"+path, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -154,14 +189,17 @@ func Complete(args []string) {
 			{Value: "sync", Desc: "Refresh entity names"},
 			{Value: "status", Desc: "Read live states"},
 			{Value: "verify", Desc: "Check expected states in one snapshot"},
+			{Value: "schedules", Desc: "Read Home Assistant automations and time triggers"},
+			{Value: "diagnose", Desc: "Group affected entities by integration"},
 			{Value: "health", Desc: "Unavailable, unknown and missing targets"},
 			{Value: "on", Desc: "Turn on"},
 			{Value: "off", Desc: "Turn off"},
+			{Value: "apply", Desc: "Apply a lighting scene"},
 			{Value: "run", Desc: "Start a script or activate a scene"},
 		})
 		return
 	}
-	if len(args) != 2 && args[0] != "verify" {
+	if len(args) != 2 && args[0] != "verify" && args[0] != "apply" {
 		return
 	}
 	c, err := newClient()
@@ -182,7 +220,9 @@ func Complete(args []string) {
 		}
 	} else {
 		for id := range c.control {
-			if slices.Contains(actions(domain(id)), args[0]) {
+			if args[0] == "apply" && (domain(id) == "light" || domain(id) == "switch") {
+				items = append(items, complete.Candidate{Value: id + "="})
+			} else if slices.Contains(actions(domain(id)), args[0]) {
 				items = append(items, complete.Candidate{Value: id})
 			}
 		}

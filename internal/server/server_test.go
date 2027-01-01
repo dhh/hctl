@@ -60,6 +60,9 @@ func TestValidateExecArgsAllowlist(t *testing.T) {
 func TestIsPhysicalEntryAction(t *testing.T) {
 	sensitive := [][]string{
 		{"ha", "-j", "run", "script.movie"},
+		{"ha", "apply", "light.desk=35%"},
+		{"garage", "open", "cover.bay", "--confirm"},
+		{"locks", "unlock", "lock.side", "--confirm"},
 		{"ha", "on", "switch.porch"},
 		{"ha", "off", "fan.office"},
 		{"lutron", "cco", "trigger", "42"},
@@ -77,6 +80,9 @@ func TestIsPhysicalEntryAction(t *testing.T) {
 		}
 	}
 	normal := [][]string{
+		{"ha", "schedules"},
+		{"garage", "status"},
+		{"locks", "status"},
 		{"lutron", "light", "set", "office", "20"},
 		{"adt", "arm", "stay"},
 		{"messana", "set", "office", "72"},
@@ -316,5 +322,30 @@ func TestWebUIAndTailscaleAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not allowed") {
 		t.Fatalf("expected exec allowlist error after passing CSRF, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRoutineEditorConflicts(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Routine{Name: "Reading", Slug: "reading", Steps: [][]string{{"lutron", "light", "on", "desk"}}}
+	if err := st.saveRoutine(r, "", true); err != nil {
+		t.Fatal(err)
+	}
+	rev := r.revision()
+	r.Steps[0][2] = "off"
+	if err := st.saveRoutine(r, "", true); err != errRoutineChanged {
+		t.Fatal("duplicate create:", err)
+	}
+	if err := st.saveRoutine(r, rev, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.saveRoutine(r, rev, false); err != errRoutineChanged {
+		t.Fatal("stale update:", err)
+	}
+	if ok, err := st.deleteRoutine(r.Slug, rev); ok || err != errRoutineChanged {
+		t.Fatal("stale delete:", err)
 	}
 }

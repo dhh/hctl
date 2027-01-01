@@ -24,6 +24,7 @@ import (
 
 	"github.com/dhh/hctl/internal/audit"
 	"github.com/dhh/hctl/internal/config"
+	"github.com/dhh/hctl/internal/ha"
 	"github.com/dhh/hctl/internal/messana"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/output"
@@ -567,6 +568,28 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 		})
 	}))
 
+	if ha.IsConfigured() {
+		var agenda ha.AgendaCache
+		mux.HandleFunc("GET /api/ha/schedules", auth(func(w http.ResponseWriter, r *http.Request, principal string) {
+			w.Header().Set("Cache-Control", "no-store")
+			a, err := agenda.Read(r.Context(), r.URL.Query().Get("refresh") == "1")
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not load Home Assistant schedules"})
+				return
+			}
+			writeJSON(w, http.StatusOK, a)
+		}))
+		var monitor ha.Monitor
+		mux.HandleFunc("GET /api/ha", auth(func(w http.ResponseWriter, r *http.Request, principal string) {
+			w.Header().Set("Cache-Control", "no-store")
+			snap, err := monitor.Read(r.Context())
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Home Assistant unavailable"})
+				return
+			}
+			writeJSON(w, http.StatusOK, snap)
+		}))
+	}
 	var refreshMu sync.Mutex
 	var lastManualRefresh time.Time
 
@@ -978,15 +1001,23 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 			if list == nil {
 				list = []Routine{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"routines": list})
+			revisions := make(map[string]string, len(list))
+			for _, rt := range list {
+				revisions[rt.Slug] = rt.revision()
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"routines": list, "revisions": revisions})
 		case http.MethodPost:
 			var req Routine
 			if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 				return
 			}
-			err := store.SaveRoutine(req)
+			err := store.saveRoutine(req, r.Header.Get("If-Match"), r.Header.Get("If-None-Match") == "*")
 			audit.RecordWithSource("api:"+principal, "hctl", "routines", []string{"save", req.Name}, 0, err)
+			if errors.Is(err, errRoutineChanged) {
+				writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+				return
+			}
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -994,8 +1025,12 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 			writeJSON(w, http.StatusOK, map[string]any{"saved": true, "routines": store.RoutineNames()})
 		case http.MethodDelete:
 			name := r.URL.Query().Get("name")
-			ok, err := store.DeleteRoutine(name)
+			ok, err := store.deleteRoutine(name, r.Header.Get("If-Match"))
 			audit.RecordWithSource("api:"+principal, "hctl", "routines", []string{"delete", name}, 0, err)
+			if errors.Is(err, errRoutineChanged) {
+				writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+				return
+			}
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
@@ -1021,6 +1056,10 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 		rt, ok := store.GetRoutine(req.Name)
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "routine not found"})
+			return
+		}
+		if rev := r.Header.Get("If-Match"); rev != "" && rev != rt.revision() {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": errRoutineChanged.Error()})
 			return
 		}
 		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -1124,9 +1163,10 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 				}
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"rules":   rules.List(),
-				"sunrise": sunriseStr,
-				"sunset":  sunsetStr,
+				"rules":      rules.List(),
+				"local_time": time.Now(),
+				"sunrise":    sunriseStr,
+				"sunset":     sunsetStr,
 			})
 		case http.MethodPost:
 			var req Rule
@@ -1134,7 +1174,11 @@ func newHandlerFull(cfg ServeConfig, store *Store, events *EventHub, stateHub *S
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 				return
 			}
-			if err := rules.Save(req); err != nil {
+			if err := rules.save(req, r.Header.Get("If-None-Match") == "*"); err != nil {
+				if errors.Is(err, errRuleExists) {
+					writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+					return
+				}
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
