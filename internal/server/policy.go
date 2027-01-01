@@ -13,7 +13,7 @@ import (
 var allowedRemoteServices = map[string]bool{
 	"lutron": true, "pool": true, "wiim": true, "messana": true,
 	"august": true, "ring": true, "nest": true, "c4": true, "lgtv": true, "atv": true, "adt": true, "unifi": true,
-	"awair": true, "kef": true, "avr": true,
+	"awair": true, "kef": true, "avr": true, "myq": true,
 }
 
 var allowedRemoteInfoCmds = map[string]bool{
@@ -22,7 +22,7 @@ var allowedRemoteInfoCmds = map[string]bool{
 }
 
 var forbiddenSubcmds = map[string]bool{
-	"login": true, "pair": true, "setup": true, "watch": true, "raw": true,
+	"login": true, "pair": true, "setup": true, "watch": true, "raw": true, "rename": true,
 }
 
 // ValidateExecArgs enforces a strict allowlist for commands executed via /api/exec or routines.
@@ -95,6 +95,8 @@ func IsPhysicalEntryAction(args []string) bool {
 		return sub == "cco" || sub == "door"
 	case "adt":
 		return sub == "disarm" || sub == "off"
+	case "myq":
+		return sub == "open"
 	}
 	return false
 }

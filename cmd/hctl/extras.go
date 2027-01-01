@@ -85,6 +85,7 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 		{"awair", inv.Awair.Configured, inv.Awair.Cached},
 		{"kef", inv.KEF.Configured, inv.KEF.Cached},
 		{"avr", inv.AVR.Configured, inv.AVR.Cached},
+		{"myq", inv.MyQ.Configured, inv.MyQ.Cached},
 	}
 	readyCount := 0
 	for _, sc := range svcChecks {

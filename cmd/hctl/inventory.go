@@ -18,6 +18,7 @@ import (
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
 	"github.com/dhh/hctl/internal/messana"
+	"github.com/dhh/hctl/internal/myq"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/output"
 	"github.com/dhh/hctl/internal/pool"
@@ -42,6 +43,7 @@ type HouseInventory struct {
 	Awair      AwairInventory    `json:"awair"`
 	KEF        KEFInventory      `json:"kef"`
 	AVR        AVRInventory      `json:"avr"`
+	MyQ        MyQInventory      `json:"myq"`
 	SyncErrors map[string]string `json:"sync_errors,omitempty"`
 }
 
@@ -178,6 +180,13 @@ type AVRInventory struct {
 	Receivers  []avr.Receiver `json:"receivers,omitempty"`
 }
 
+type MyQInventory struct {
+	Configured bool       `json:"configured"`
+	Cached     bool       `json:"cached"`
+	Commands   []string   `json:"commands"`
+	Doors      []myq.Door `json:"doors,omitempty"`
+}
+
 func runInventory(ctx context.Context, args []string) error {
 	args, asJSON := output.ExtractJSONFlag(args)
 	syncAll := false
@@ -249,6 +258,9 @@ func runInventory(ctx context.Context, args []string) error {
 			run("awair", func() error { _, err := awair.Sync(ctx); return err })
 		}
 		run("kef", func() error { _, err := kef.Discover(ctx); return err })
+		if myq.IsConfigured() {
+			run("myq", func() error { _, err := myq.Sync(ctx); return err })
+		}
 		wg.Wait()
 	}
 
@@ -556,6 +568,18 @@ func buildInventory() HouseInventory {
 		inv.AVR.Receivers = recs
 	}
 
+	inv.MyQ = MyQInventory{
+		Configured: myq.IsConfigured(),
+		Commands: []string{
+			"hctl myq status [door] [--json]",
+			"hctl myq open <door> | hctl myq close <door>",
+		},
+	}
+	if cfg, err := myq.LoadConfig(); err == nil && len(cfg.Doors) > 0 {
+		inv.MyQ.Cached = true
+		inv.MyQ.Doors = cfg.Doors
+	}
+
 	return inv
 }
 
@@ -715,6 +739,15 @@ func printInventoryHuman(inv HouseInventory) {
 			names = append(names, fmt.Sprintf("%s (%s %s @ %s)", r.Slug, r.Brand, r.Model, r.IP))
 		}
 		fmt.Printf("  %d receivers: %s\n", len(names), strings.Join(names, ", "))
+	}
+
+	fmt.Printf("\nMYQ [%s]\n", statusTag(inv.MyQ.Configured, inv.MyQ.Cached))
+	if inv.MyQ.Cached {
+		var names []string
+		for _, d := range inv.MyQ.Doors {
+			names = append(names, fmt.Sprintf("%s (%s)", d.Slug, d.Serial))
+		}
+		fmt.Printf("  %d doors: %s\n", len(names), strings.Join(names, ", "))
 	}
 
 	fmt.Println("\nTip: run 'hctl inventory --json' for full agent-ready device slugs and command syntax.")

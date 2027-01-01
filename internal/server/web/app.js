@@ -294,8 +294,11 @@
       state.camId = state.cams[0].id;
     }
 
-    // Doors & Gates (Lutron CCOs + August locks)
+    // Doors & Gates (Lutron CCOs + August locks + MyQ garage doors)
     const doors = [];
+    for (const d of (inv.myq?.doors || [])) {
+      doors.push({ id: 'myq:' + d.slug, kind: 'myq', slug: d.slug, name: d.name, status: 'closed', primary: true });
+    }
     for (const cco of (inv.lutron?.doors_and_gates || [])) {
       doors.push({ id: 'cco:' + cco, kind: 'cco', slug: cco, name: titleize(cco), primary: PRIMARY_DOOR_RE.test(cco) });
     }
@@ -363,6 +366,17 @@
       for (const lk of st.august) {
         const d = state.doors.find(x => x.id === 'lock:' + lk.slug);
         if (d) { d.status = lk.status; d.battery = lk.battery; }
+      }
+    }
+    if (Array.isArray(st.myq)) {
+      for (const md of st.myq) {
+        let d = state.doors.find(x => x.id === 'myq:' + md.slug);
+        if (!d) {
+          d = { id: 'myq:' + md.slug, kind: 'myq', slug: md.slug, name: md.name, primary: true };
+          state.doors.unshift(d);
+        }
+        d.status = md.state || 'unknown';
+        d.obstruction = !!md.obstruction;
       }
     }
     if (st.c4_theater?.variables) {
@@ -474,12 +488,15 @@
 
     const primaryHTML = primary.map(d => {
       const isLock = d.kind === 'lock';
-      const unlocked = isLock && d.status !== 'locked';
-      const verb = isLock ? (unlocked ? 'lock' : 'unlock') : 'open';
-      const btnLabel = isLock ? (unlocked ? 'Lock' : 'Unlock') : 'Trigger';
+      const isMyQ = d.kind === 'myq';
+      const unlocked = (isLock && d.status !== 'locked') || (isMyQ && d.status !== 'closed');
+      const verb = isLock ? (unlocked ? 'lock' : 'unlock') : isMyQ ? (unlocked ? 'close' : 'open') : 'open';
+      const btnLabel = isLock ? (unlocked ? 'Lock' : 'Unlock') : isMyQ ? (unlocked ? 'Close' : 'Open') : 'Trigger';
       const sub = isLock
         ? `${titleize(d.status || 'unknown')}${d.battery != null ? ` · ${d.battery}%` : ''}`
-        : 'Lutron CCO';
+        : isMyQ
+          ? `${titleize(d.status || 'unknown')}${d.obstruction ? ' · Obstructed' : ''} · MyQ`
+          : 'Lutron CCO';
       const armed = state.armId === d.id;
       return `<div class="door${unlocked ? ' open' : ''}">
         <div><b>${esc(d.name)}</b><small><i class="dot${unlocked ? ' heat' : ''}"></i>${esc(sub)}</small></div>
@@ -2236,6 +2253,13 @@
         await hctlExec(args);
         const curCam = state.cams.find(c => c.id === state.camId);
         if (d.slug.includes('gate') && curCam?.source === 'ring') setTimeout(() => loadCamera(state.camId), 2500);
+      } else if (d.kind === 'myq') {
+        const verb = d.status === 'closed' ? 'open' : 'close';
+        const args = ['myq', verb, d.slug];
+        toast(`hctl ${args.join(' ')}`);
+        await hctlExec(args);
+        d.status = verb === 'open' ? 'opening' : 'closing';
+        rDoors(); rLede();
       } else {
         const verb = d.status === 'locked' ? 'unlock' : 'lock';
         const args = ['august', verb, d.slug];

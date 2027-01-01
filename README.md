@@ -23,6 +23,7 @@ Single-binary, agent-friendly Go CLI and Tailscale house hub for smart-home cont
 | `hctl awair` | Awair air quality monitors (CO₂, VOC, PM2.5 via Local API) |
 | `hctl kef` | KEF W2 local speakers (LSX II, LS50W II, LS60) |
 | `hctl avr` | Integra / Onkyo AV receivers (local eISCP) |
+| `hctl myq` | LiftMaster / Chamberlain MyQ Home Bridge garage doors (local HomeKit HAP) |
 
 `hctl <name>` also delegates to any `hctl-<name>` plugin executable on `$PATH` (local CLI only; remote `/api/exec` enforces a strict allowlist).
 

@@ -23,6 +23,7 @@ import (
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lutron"
 	"github.com/dhh/hctl/internal/messana"
+	"github.com/dhh/hctl/internal/myq"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/pool"
 	"github.com/dhh/hctl/internal/unifi"
@@ -42,6 +43,7 @@ type HouseState struct {
 	Awair        json.RawMessage    `json:"awair,omitempty"`
 	KEF          json.RawMessage    `json:"kef,omitempty"`
 	AVR          json.RawMessage    `json:"avr,omitempty"`
+	MyQ          json.RawMessage    `json:"myq,omitempty"`
 	LutronLevels map[string]float64 `json:"lutron_levels,omitempty"`
 	LutronSynced bool               `json:"lutron_synced"`
 	NestSnaps    map[string]string  `json:"nest_snaps,omitempty"`
@@ -193,7 +195,7 @@ func (s *StateHub) Start(ctx context.Context) {
 func (s *StateHub) NotifyServiceChanged(svc string) {
 	svc = strings.ToLower(strings.TrimSpace(svc))
 	switch svc {
-	case "pool", "messana", "wiim", "august", "c4", "unifi", "adt", "awair", "kef", "avr", "inventory":
+	case "pool", "messana", "wiim", "august", "c4", "unifi", "adt", "awair", "kef", "avr", "myq", "inventory":
 	default:
 		return
 	}
@@ -236,6 +238,8 @@ func (s *StateHub) NotifyServiceChanged(svc string) {
 			s.refreshKEF(ctx)
 		case "avr":
 			s.refreshAVR(ctx)
+		case "myq":
+			s.refreshMyQ(ctx)
 		case "inventory":
 			s.refreshInventory(ctx)
 		}
@@ -435,9 +439,23 @@ func (s *StateHub) refreshAVR(ctx context.Context) {
 	}
 }
 
+func (s *StateHub) refreshMyQ(ctx context.Context) {
+	if !myq.IsConfigured() {
+		return
+	}
+	if statuses, err := myq.FetchAll(ctx); err == nil {
+		if b, err := json.Marshal(statuses); err == nil {
+			s.mu.Lock()
+			s.state.MyQ = b
+			s.setUpdatedLocked()
+			s.mu.Unlock()
+		}
+	}
+}
+
 func (s *StateHub) refreshFastLAN(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(7)
+	wg.Add(8)
 	go func() { defer wg.Done(); s.refreshMessana(ctx) }()
 	go func() { defer wg.Done(); s.refreshWiiM(ctx) }()
 	go func() { defer wg.Done(); s.refreshC4(ctx) }()
@@ -445,6 +463,7 @@ func (s *StateHub) refreshFastLAN(ctx context.Context) {
 	go func() { defer wg.Done(); s.refreshAwair(ctx) }()
 	go func() { defer wg.Done(); s.refreshKEF(ctx) }()
 	go func() { defer wg.Done(); s.refreshAVR(ctx) }()
+	go func() { defer wg.Done(); s.refreshMyQ(ctx) }()
 	wg.Wait()
 }
 

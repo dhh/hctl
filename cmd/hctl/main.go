@@ -23,6 +23,7 @@ import (
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
 	"github.com/dhh/hctl/internal/messana"
+	"github.com/dhh/hctl/internal/myq"
 	"github.com/dhh/hctl/internal/nest"
 	"github.com/dhh/hctl/internal/output"
 	"github.com/dhh/hctl/internal/pool"
@@ -62,6 +63,7 @@ var services = []service{
 	{name: "awair", desc: "Awair air quality monitors (CO2, VOC, PM2.5, Local API)", configured: awair.IsConfigured, run: awair.Run, complete: awair.Complete},
 	{name: "kef", desc: "KEF W2 local speakers (LSX II, LS50W II, LS60)", configured: kef.IsConfigured, run: kef.Run, complete: kef.Complete},
 	{name: "avr", desc: "Integra / Onkyo AV receivers (local eISCP)", configured: avr.IsConfigured, run: avr.Run, complete: avr.Complete},
+	{name: "myq", desc: "LiftMaster / Chamberlain MyQ Home Bridge garage doors (local HomeKit)", configured: myq.IsConfigured, run: myq.Run, complete: myq.Complete},
 }
 
 func findService(name string) *service {
