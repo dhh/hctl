@@ -86,6 +86,7 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 		{"kef", inv.KEF.Configured, inv.KEF.Cached},
 		{"avr", inv.AVR.Configured, inv.AVR.Cached},
 		{"myq", inv.MyQ.Configured, inv.MyQ.Cached},
+		{"zigbee", inv.Zigbee.Configured, inv.Zigbee.Cached},
 	}
 	readyCount := 0
 	for _, sc := range svcChecks {

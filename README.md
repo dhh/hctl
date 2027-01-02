@@ -24,6 +24,7 @@ Single-binary, agent-friendly Go CLI and Tailscale house hub for smart-home cont
 | `hctl kef` | KEF W2 local speakers (LSX II, LS50W II, LS60) |
 | `hctl avr` | Integra / Onkyo AV receivers (local eISCP) |
 | `hctl myq` | LiftMaster / Chamberlain MyQ Home Bridge garage doors (local HomeKit HAP) |
+| `hctl zigbee` | Zigbee lights, switches & groups via Zigbee2MQTT (local MQTT) |
 
 `hctl <name>` also delegates to any `hctl-<name>` plugin executable on `$PATH` (local CLI only; remote `/api/exec` enforces a strict allowlist).
 
@@ -97,6 +98,12 @@ hctl pool temp spa 102
 hctl wiim sync
 hctl wiim group living-room kitchen patio
 hctl wiim groups
+
+# Zigbee lights & groups (Zigbee2MQTT)
+hctl zigbee setup mqtt://192.168.1.10:1883
+hctl zigbee set kitchen 40
+hctl zigbee off office
+hctl zigbee status
 
 # Ring cameras & doorbells
 hctl ring status

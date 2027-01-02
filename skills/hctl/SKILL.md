@@ -49,6 +49,7 @@ triggers:
   - apple tv
   - lg tv
   - adt
+  - zigbee
   - alarm
   - security
   - arm
@@ -87,6 +88,7 @@ triggers:
 - **Ubiquiti UniFi:** `hctl unifi status`, `hctl unifi devices [device]`, `hctl unifi clients [query] [--wired|--wifi]`, `hctl unifi networks`, `hctl unifi wifi [list|on|off <ssid>]`, `hctl unifi restart <device>`, and `hctl unifi poe cycle <switch> <port>`.
 - **Control4:** `hctl c4 rooms`, `hctl c4 devices`, `hctl c4 room <room> <off|vol|mute|source>`, and `hctl c4 cmd <item> <CMD> [k=v ...]`.
 - **ADT Pulse:** `hctl adt status`, `hctl adt zones [--open]`, `hctl adt arm <stay|away|night> [--force]`, `hctl adt disarm`, and `hctl adt history`.
+- **Zigbee:** `hctl zigbee on|off|toggle <slug>` and `hctl zigbee set <slug> <0-100>` control lights, switches, and groups, and only succeed once the device confirms (groups: once a member confirms on/off; the dim level isn't checked). `offline` in `hctl zigbee status` usually means the bulb is cut off at a wall switch.
 - **Deterministic routines & rules:** `hctl routines [list|run <name>|save <name> -- <cmd...> ; <cmd...>|capture <name> [--rooms r1,r2] [--shades]]` runs/captures multi-step scenes directly; `hctl rules [list|add|enable|disable|delete]` manages event (Lutron keypad, Ring, Nest), sunrise/sunset, and scheduled automations.
 - **Multi-house hubs:** `hctl houses` lists configured Tailscale hubs; `hctl use <house|local>` switches the default house; pass `hctl --house <slug> ...` to target a specific house for one command without switching defaults.
 - **Audit log:** Commands are logged with timestamp, user, host, verified source (`cli`/`remote:<client>`/`routine`), duration, and result — view via `hctl audit [--limit N] [--service <svc>]`.

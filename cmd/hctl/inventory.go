@@ -25,6 +25,7 @@ import (
 	"github.com/dhh/hctl/internal/ring"
 	"github.com/dhh/hctl/internal/unifi"
 	"github.com/dhh/hctl/internal/wiim"
+	"github.com/dhh/hctl/internal/zigbee"
 )
 
 type HouseInventory struct {
@@ -44,6 +45,7 @@ type HouseInventory struct {
 	KEF        KEFInventory      `json:"kef"`
 	AVR        AVRInventory      `json:"avr"`
 	MyQ        MyQInventory      `json:"myq"`
+	Zigbee     ZigbeeInventory   `json:"zigbee"`
 	SyncErrors map[string]string `json:"sync_errors,omitempty"`
 }
 
@@ -187,6 +189,13 @@ type MyQInventory struct {
 	Doors      []myq.Door `json:"doors,omitempty"`
 }
 
+type ZigbeeInventory struct {
+	Configured bool            `json:"configured"`
+	Cached     bool            `json:"cached"`
+	Commands   []string        `json:"commands"`
+	Devices    []zigbee.Device `json:"devices,omitempty"`
+}
+
 func runInventory(ctx context.Context, args []string) error {
 	args, asJSON := output.ExtractJSONFlag(args)
 	syncAll := false
@@ -260,6 +269,9 @@ func runInventory(ctx context.Context, args []string) error {
 		run("kef", func() error { _, err := kef.Discover(ctx); return err })
 		if myq.IsConfigured() {
 			run("myq", func() error { _, err := myq.Sync(ctx); return err })
+		}
+		if zigbee.IsConfigured() {
+			run("zigbee", func() error { _, err := zigbee.Sync(ctx); return err })
 		}
 		wg.Wait()
 	}
@@ -580,6 +592,19 @@ func buildInventory() HouseInventory {
 		inv.MyQ.Doors = cfg.Doors
 	}
 
+	inv.Zigbee = ZigbeeInventory{
+		Configured: zigbee.IsConfigured(),
+		Commands: []string{
+			"hctl zigbee status [light|switch|group] [--json]",
+			"hctl zigbee on|off|toggle <light|switch|group>",
+			"hctl zigbee set <light|group> <0-100>",
+		},
+	}
+	if devs, err := zigbee.LoadDevices(); err == nil && len(devs) > 0 {
+		inv.Zigbee.Cached = true
+		inv.Zigbee.Devices = devs
+	}
+
 	return inv
 }
 
@@ -748,6 +773,15 @@ func printInventoryHuman(inv HouseInventory) {
 			names = append(names, fmt.Sprintf("%s (%s)", d.Slug, d.Serial))
 		}
 		fmt.Printf("  %d doors: %s\n", len(names), strings.Join(names, ", "))
+	}
+
+	fmt.Printf("\nZIGBEE [%s]\n", statusTag(inv.Zigbee.Configured, inv.Zigbee.Cached))
+	if inv.Zigbee.Cached {
+		var names []string
+		for _, d := range inv.Zigbee.Devices {
+			names = append(names, fmt.Sprintf("%s (%s)", d.Slug, d.Kind))
+		}
+		fmt.Printf("  %d devices & groups: %s\n", len(names), strings.Join(names, ", "))
 	}
 
 	fmt.Println("\nTip: run 'hctl inventory --json' for full agent-ready device slugs and command syntax.")

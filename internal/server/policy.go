@@ -13,7 +13,7 @@ import (
 var allowedRemoteServices = map[string]bool{
 	"lutron": true, "pool": true, "wiim": true, "messana": true,
 	"august": true, "ring": true, "nest": true, "c4": true, "lgtv": true, "atv": true, "adt": true, "unifi": true,
-	"awair": true, "kef": true, "avr": true, "myq": true,
+	"awair": true, "kef": true, "avr": true, "myq": true, "zigbee": true,
 }
 
 var allowedRemoteInfoCmds = map[string]bool{

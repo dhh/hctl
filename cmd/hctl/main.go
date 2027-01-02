@@ -32,6 +32,7 @@ import (
 	"github.com/dhh/hctl/internal/server"
 	"github.com/dhh/hctl/internal/unifi"
 	"github.com/dhh/hctl/internal/wiim"
+	"github.com/dhh/hctl/internal/zigbee"
 )
 
 var (
@@ -64,6 +65,7 @@ var services = []service{
 	{name: "kef", desc: "KEF W2 local speakers (LSX II, LS50W II, LS60)", configured: kef.IsConfigured, run: kef.Run, complete: kef.Complete},
 	{name: "avr", desc: "Integra / Onkyo AV receivers (local eISCP)", configured: avr.IsConfigured, run: avr.Run, complete: avr.Complete},
 	{name: "myq", desc: "LiftMaster / Chamberlain MyQ Home Bridge garage doors (local HomeKit)", configured: myq.IsConfigured, run: myq.Run, complete: myq.Complete},
+	{name: "zigbee", desc: "Zigbee lights, switches & groups (Zigbee2MQTT)", configured: zigbee.IsConfigured, run: zigbee.Run, complete: zigbee.Complete},
 }
 
 func findService(name string) *service {
