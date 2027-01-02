@@ -3,10 +3,11 @@
 
   const $ = (s, r = document) => r.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  // Must match output.Slug in Go, which keeps letters like æ, ø and é and drops apostrophes.
+  const slug = s => String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{Nd}]+/gu, '-').replace(/^-|-$/g, '');
   const titleize = s => String(s || '')
     .replace(/[-_/]+/g, ' ')
-    .replace(/\b\w/g, c => c.toUpperCase())
+    .replace(/(^|[^\p{L}\p{N}])\p{L}/gu, m => m.toUpperCase())
     .replace(/\b(Bbq|Tv|Av|Hrv|Cco|Led)\b/g, m => m.toUpperCase());
 
   const TOKEN_KEY = 'hctl_web_token';
