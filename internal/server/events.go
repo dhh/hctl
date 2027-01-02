@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -253,6 +254,53 @@ func (h *EventHub) StartRingWatcher(ctx context.Context) {
 	}()
 }
 
+// maxNestAlertAge keeps a backlog (e.g. after the hub slept) from ringing as if it were live.
+const maxNestAlertAge = 2 * time.Minute
+
+// nestEventGate drops repeated updates of one Nest event and tells live events from backlog.
+type nestEventGate struct{ seen map[string]time.Time }
+
+func (g *nestEventGate) admit(ev nest.Event, now time.Time) (fresh, live bool) {
+	for k, t := range g.seen {
+		if now.Sub(t) > 30*time.Minute {
+			delete(g.seen, k)
+		}
+	}
+	id := ev.ThreadID
+	if id == "" {
+		id = ev.ImageID
+	}
+	if id == "" {
+		id = ev.EventID
+	}
+	key := ev.DeviceID + "|" + ev.Kind + "|" + id
+	if _, dup := g.seen[key]; dup {
+		return false, false
+	}
+	g.seen[key] = now
+	ts, err := time.Parse(time.RFC3339, ev.Timestamp)
+	return true, err != nil || now.Sub(ts) <= maxNestAlertAge
+}
+
+// nestEventPicture returns the event image. Newer doorbells, and all devices migrated to the
+// Google Home app, have none, so a doorbell press falls back to a frame from the live stream.
+func nestEventPicture(ctx context.Context, ev nest.Event) ([]byte, error) {
+	err := errors.New("event has no image")
+	if ev.ImageID != "" {
+		ictx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		var jpg []byte
+		if jpg, err = nest.FetchEventImage(ictx, ev.DeviceID, ev.ImageID); err == nil && len(jpg) > 0 {
+			return jpg, nil
+		}
+	}
+	if ev.Kind != "chime" {
+		return nil, err
+	}
+	_, jpg, err := nest.CaptureLiveSnapshot(ctx, ev.DeviceSlug)
+	return jpg, err
+}
+
 // StartNestWatcher pulls Google Nest Pub/Sub camera/doorbell events and publishes them
 // (along with fetched event snapshots) onto the EventHub SSE stream.
 func (h *EventHub) StartNestWatcher(ctx context.Context) {
@@ -264,6 +312,7 @@ func (h *EventHub) StartNestWatcher(ctx context.Context) {
 		return
 	}
 	go func() {
+		gate := nestEventGate{seen: map[string]time.Time{}}
 		var lastErrLog time.Time
 		inError := false
 		for {
@@ -297,6 +346,11 @@ func (h *EventHub) StartNestWatcher(ctx context.Context) {
 				if !isAlert && nev.Kind != "motion" {
 					continue
 				}
+				fresh, live := gate.admit(nev, time.Now())
+				if !fresh {
+					continue
+				}
+				isAlert = isAlert && live
 				msg := fmt.Sprintf("Motion at %s", nev.DeviceName)
 				if nev.Kind == "person" {
 					msg = fmt.Sprintf("Person spotted at %s", nev.DeviceName)
@@ -326,11 +380,9 @@ func (h *EventHub) StartNestWatcher(ctx context.Context) {
 					h.Publish(ev)
 				}
 
-				if nev.ImageID != "" {
-					go func(baseEv HouseEvent, devID, imgID string, publishAlert bool) {
-						sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-						defer cancel()
-						if jpg, err := nest.FetchEventImage(sctx, devID, imgID); err == nil && len(jpg) > 0 {
+				if live && (nev.ImageID != "" || nev.Kind == "chime") {
+					go func(baseEv HouseEvent, nev nest.Event, publishAlert bool) {
+						if jpg, err := nestEventPicture(ctx, nev); err == nil && len(jpg) > 0 {
 							snapID := baseEv.ID
 							h.StoreSnapshot(snapID, jpg)
 							if h.timeline != nil {
@@ -344,7 +396,7 @@ func (h *EventHub) StartNestWatcher(ctx context.Context) {
 								h.Publish(baseEv)
 							}
 						}
-					}(ev, nev.DeviceID, nev.ImageID, isAlert)
+					}(ev, nev, isAlert)
 				}
 			}
 		}

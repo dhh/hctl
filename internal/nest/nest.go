@@ -66,6 +66,7 @@ type WebRTCStream struct {
 
 type Event struct {
 	EventID    string `json:"event_id"`
+	ThreadID   string `json:"thread_id,omitempty"` // shared by repeated updates of one event
 	DeviceID   string `json:"device_id"`
 	DeviceSlug string `json:"device_slug"`
 	DeviceName string `json:"device_name"`
@@ -702,6 +703,7 @@ func PullEvents(ctx context.Context) ([]Event, error) {
 func parsePubSubEvent(data []byte, byID map[string]Device) []Event {
 	var msg struct {
 		EventID        string `json:"eventId"`
+		EventThreadID  string `json:"eventThreadId"`
 		Timestamp      string `json:"timestamp"`
 		ResourceUpdate struct {
 			Name   string                    `json:"name"`
@@ -738,6 +740,7 @@ func parsePubSubEvent(data []byte, byID map[string]Device) []Event {
 		imgID, _ := body["eventId"].(string)
 		out = append(out, Event{
 			EventID:    msg.EventID,
+			ThreadID:   msg.EventThreadID,
 			DeviceID:   msg.ResourceUpdate.Name,
 			DeviceSlug: devSlug,
 			DeviceName: devName,
