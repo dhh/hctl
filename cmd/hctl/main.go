@@ -19,6 +19,7 @@ import (
 	"github.com/dhh/hctl/internal/awair"
 	"github.com/dhh/hctl/internal/c4"
 	"github.com/dhh/hctl/internal/complete"
+	"github.com/dhh/hctl/internal/hue"
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
@@ -49,6 +50,7 @@ type service struct {
 
 var services = []service{
 	{name: "lutron", desc: "Lutron HomeWorks QS / RA2 lights, shades & doors", configured: lutron.IsConfigured, run: lutron.Run, complete: lutron.Complete},
+	{name: "hue", desc: "Philips Hue lights, rooms, scenes & sensors (local API)", configured: hue.IsConfigured, run: hue.Run, complete: hue.Complete},
 	{name: "pool", desc: "Jandy iAquaLink pool & spa", configured: pool.IsConfigured, run: pool.Run, complete: pool.Complete},
 	{name: "wiim", desc: "WiiM / Linkplay local speakers", configured: wiim.IsConfigured, run: wiim.Run, complete: wiim.Complete},
 	{name: "messana", desc: "Messana mControl / mBox HVAC", configured: messana.IsConfigured, run: messana.Run, complete: messana.Complete},

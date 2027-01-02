@@ -71,6 +71,7 @@ func runDoctor(ctx context.Context, forceLocal bool, houseOverride string, args 
 		cached     bool
 	}{
 		{"lutron", inv.Lutron.Configured, inv.Lutron.Cached},
+		{"hue", inv.Hue.Configured, inv.Hue.Cached},
 		{"pool", inv.Pool.Configured, inv.Pool.Cached},
 		{"wiim", inv.WiiM.Configured, inv.WiiM.Cached},
 		{"messana", inv.Messana.Configured, inv.Messana.Cached},
