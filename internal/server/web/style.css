@@ -135,6 +135,9 @@ h3{font:500 19px/1.2 var(--serif);letter-spacing:-.01em}
 .row{display:grid;grid-template-columns:104px 1fr 44px;align-items:center;gap:10px;font-size:13px;color:var(--ink2)}
 .row span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row output{font-size:12px;text-align:right;color:var(--ink)}
+.row.offline{min-height:28px;opacity:.6}.row.offline small{grid-column:2/-1;text-align:right;white-space:nowrap}
+.row .sw{justify-self:end}
+.room-loads.zigbee .row span{white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 .sl{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;cursor:pointer;--c:var(--acc);--v:0%}
 .sl.shade{--c:var(--stone)}
 .sl::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:linear-gradient(90deg,var(--c) var(--v),var(--recess) var(--v))}

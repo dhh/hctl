@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -28,26 +29,28 @@ import (
 	"github.com/dhh/hctl/internal/pool"
 	"github.com/dhh/hctl/internal/unifi"
 	"github.com/dhh/hctl/internal/wiim"
+	"github.com/dhh/hctl/internal/zigbee"
 )
 
 type HouseState struct {
-	Inventory    json.RawMessage    `json:"inventory,omitempty"`
-	Pool         json.RawMessage    `json:"pool,omitempty"`
-	Messana      json.RawMessage    `json:"messana,omitempty"`
-	WiiMSpeakers json.RawMessage    `json:"wiim_speakers,omitempty"`
-	WiiMGroups   json.RawMessage    `json:"wiim_groups,omitempty"`
-	August       json.RawMessage    `json:"august,omitempty"`
-	C4Theater    json.RawMessage    `json:"c4_theater,omitempty"`
-	UniFi        json.RawMessage    `json:"unifi,omitempty"`
-	ADT          json.RawMessage    `json:"adt,omitempty"`
-	Awair        json.RawMessage    `json:"awair,omitempty"`
-	KEF          json.RawMessage    `json:"kef,omitempty"`
-	AVR          json.RawMessage    `json:"avr,omitempty"`
-	MyQ          json.RawMessage    `json:"myq,omitempty"`
-	LutronLevels map[string]float64 `json:"lutron_levels,omitempty"`
-	LutronSynced bool               `json:"lutron_synced"`
-	NestSnaps    map[string]string  `json:"nest_snaps,omitempty"`
-	UpdatedAt    string             `json:"updated_at"`
+	Inventory    json.RawMessage         `json:"inventory,omitempty"`
+	Pool         json.RawMessage         `json:"pool,omitempty"`
+	Messana      json.RawMessage         `json:"messana,omitempty"`
+	WiiMSpeakers json.RawMessage         `json:"wiim_speakers,omitempty"`
+	WiiMGroups   json.RawMessage         `json:"wiim_groups,omitempty"`
+	August       json.RawMessage         `json:"august,omitempty"`
+	C4Theater    json.RawMessage         `json:"c4_theater,omitempty"`
+	UniFi        json.RawMessage         `json:"unifi,omitempty"`
+	ADT          json.RawMessage         `json:"adt,omitempty"`
+	Awair        json.RawMessage         `json:"awair,omitempty"`
+	KEF          json.RawMessage         `json:"kef,omitempty"`
+	AVR          json.RawMessage         `json:"avr,omitempty"`
+	MyQ          json.RawMessage         `json:"myq,omitempty"`
+	Zigbee       map[string]zigbee.State `json:"zigbee,omitempty"` // by slug
+	LutronLevels map[string]float64      `json:"lutron_levels,omitempty"`
+	LutronSynced bool                    `json:"lutron_synced"`
+	NestSnaps    map[string]string       `json:"nest_snaps,omitempty"`
+	UpdatedAt    string                  `json:"updated_at"`
 }
 
 type cachedSnap struct {
@@ -104,6 +107,7 @@ func (s *StateHub) Snapshot() HouseState {
 			cp.LutronLevels[k] = v
 		}
 	}
+	cp.Zigbee = maps.Clone(s.state.Zigbee)
 	cp.NestSnaps = nil
 	if len(s.nestSnaps) > 0 {
 		cp.NestSnaps = make(map[string]string, len(s.nestSnaps))
@@ -166,6 +170,9 @@ func (s *StateHub) Start(ctx context.Context) {
 	}
 	if nest.IsConfigured() {
 		go s.runNestSnapshotRotator(ctx)
+	}
+	if zigbee.IsConfigured() {
+		go s.runZigbeeWatcher(ctx)
 	}
 
 	// Periodic background refresh for non-push services.
@@ -582,6 +589,78 @@ func (s *StateHub) runLutronWatcher(ctx context.Context) {
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// runZigbeeWatcher keeps a live MQTT session to Zigbee2MQTT and pushes state changes over SSE.
+func (s *StateHub) runZigbeeWatcher(ctx context.Context) {
+	wait := 5 * time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		// Reload everything on each connect, so renamed or regrouped lights show up.
+		if cfg, err := zigbee.LoadConfig(); err == nil {
+			if list, err := zigbee.Sync(ctx); err == nil {
+				s.forgetZigbeeExcept(list)
+				s.refreshInventory(ctx)
+				if s.events != nil {
+					s.events.Publish(HouseEvent{
+						ID:     fmt.Sprintf("state-zigbee-%d", time.Now().UnixMilli()),
+						Source: "state",
+						Kind:   "updated",
+						Device: "zigbee",
+					})
+				}
+				if err := zigbee.Watch(ctx, cfg, list, s.applyZigbeeState); errors.Is(err, zigbee.ErrDevicesChanged) {
+					wait = 5 * time.Second
+				}
+			}
+		}
+		// Back off while the broker is down or refuses the login.
+		if time.Since(started) > time.Minute {
+			wait = 5 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, time.Minute)
+	}
+}
+
+// forgetZigbeeExcept drops the state of devices that were renamed or removed.
+func (s *StateHub) forgetZigbeeExcept(list []zigbee.Device) {
+	known := make(map[string]bool, len(list))
+	for _, d := range list {
+		known[d.Slug] = true
+	}
+	s.mu.Lock()
+	maps.DeleteFunc(s.state.Zigbee, func(slug string, _ zigbee.State) bool { return !known[slug] })
+	s.mu.Unlock()
+}
+
+func (s *StateHub) applyZigbeeState(st zigbee.State) {
+	s.mu.Lock()
+	prev, existed := s.state.Zigbee[st.Slug]
+	if s.state.Zigbee == nil {
+		s.state.Zigbee = map[string]zigbee.State{}
+	}
+	s.state.Zigbee[st.Slug] = st
+	s.setUpdatedLocked()
+	s.mu.Unlock()
+
+	if s.events == nil || (existed && prev.Online == st.Online && prev.Level() == st.Level()) {
+		return
+	}
+	value := "offline"
+	if st.Online {
+		value = strconv.Itoa(st.Level())
+	}
+	s.events.Publish(HouseEvent{
+		ID:     fmt.Sprintf("zigbee-%s-%d", st.Slug, time.Now().UnixMilli()),
+		Source: "state",
+		Kind:   "zigbee",
+		Device: st.Slug,
+		Value:  value,
+	})
 }
 
 var genericNestCamRe = regexp.MustCompile(`^(camera-\d+|cam-\d+)`)

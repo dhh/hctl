@@ -38,6 +38,7 @@ func TestValidateExecArgsAllowlist(t *testing.T) {
 		{"awair", "add", "evil", "169.254.169.254"},
 		{"kef", "add", "evil", "127.0.0.1"},
 		{"avr", "remove", "main"},
+		{"zigbee", "setup", "mqtt://169.254.169.254"},
 		{"unifi", "-j", "login", "--host", "https://evil.example"},
 		{"unifi", "--json", "raw", "../api/s/default/stat/sta"},
 		{"awair", "-j", "add", "evil", "169.254.169.254"},

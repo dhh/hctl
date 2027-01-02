@@ -91,6 +91,8 @@
     favRooms: loadSet(FAV_KEY, DEFAULT_FAVS),
     roomOrder: loadList(ORDER_KEY),
     levels: {},
+    zigbee: {},       // devices & groups by slug
+    zigOffline: new Set(),
     lightsSyncing: false,
     lightsSynced: false,
 
@@ -274,6 +276,88 @@
     return { name: name || (hasSched ? 'Scheduled' : ''), on, hasSched };
   }
 
+  // Zigbee has no rooms, so groups stand in for them. A group that sits inside a larger one
+  // becomes a row in its card, and lights without a group share a card.
+  function zigbeeRooms(devices) {
+    state.zigbee = Object.fromEntries(devices.map(d => [d.slug, d]));
+    const groups = devices.filter(d => d.kind === 'group' && d.members?.length);
+    const inside = (a, b) => a.members.length < b.members.length && a.members.every(m => b.members.includes(m));
+    const room = (slugKey, name, lights, group = '') => ({
+      key: `zigbee/${slugKey}`, favKey: `zigbee/${slugKey}`, lutronSlug: '', zigbeeGroup: group,
+      name, floor: 'Zigbee', lights: lights.map(l => `zigbee/${l}`), shades: [],
+    });
+    const rooms = groups.filter(g => !groups.some(o => inside(g, o))).map(g =>
+      room(g.slug, titleize(g.name), [...groups.filter(o => inside(o, g)).map(o => o.slug), ...g.members], g.slug));
+    const grouped = new Set(groups.flatMap(g => g.members));
+    const loose = devices.filter(d => (d.kind === 'light' || d.kind === 'switch') && !grouped.has(d.slug)).map(d => d.slug);
+    if (loose.length) rooms.push(room('other', 'Other Lights', loose));
+    return rooms;
+  }
+
+  const zigDev = key => state.zigbee[key.slice('zigbee/'.length)];
+  const zigLights = key => (zigDev(key)?.kind === 'group' ? zigDev(key).members.map(m => `zigbee/${m}`) : [key]);
+  const zigOnline = key => zigLights(key).some(k => !state.zigOffline.has(k));
+  // A group shows the average of its dimmable lights that are on, like the CLI. Plugs are all or nothing.
+  function zigLevel(key) {
+    const lit = zigLights(key).filter(k => state.levels[k] > 0);
+    const dimmed = lit.filter(k => zigDev(k)?.dimmable);
+    const on = (dimmed.length ? dimmed : lit).map(k => state.levels[k]);
+    return on.length ? Math.round(on.reduce((a, b) => a + b, 0) / on.length) : 0;
+  }
+  function setZigLevel(key, v) {
+    for (const k of zigLights(key)) if (!state.zigOffline.has(k)) state.levels[k] = v;
+  }
+  function applyZigbeeState(slugKey, online, level) {
+    const key = `zigbee/${slugKey}`;
+    state.levels[key] = online ? level : 0;
+    if (online) state.zigOffline.delete(key); else state.zigOffline.add(key);
+  }
+  function zigbeeRow(key, roomName) {
+    const d = zigDev(key);
+    if (!d) return '';
+    // "Patio Door" is just "Door" on the Patio card.
+    const full = titleize(d.name);
+    const label = (full.startsWith(roomName + ' ') ? full.slice(roomName.length + 1) : full) + (d.kind === 'group' ? ' · all' : '');
+    if (!zigOnline(key)) return `<div class="row offline"><span title="${esc(label)}">${esc(label)}</span><small>No power</small></div>`;
+    const level = zigLevel(key);
+    if (d.dimmable) return slider('zigbee', key, label, level);
+    return `<div class="row"><span title="${esc(label)}">${esc(label)}</span><i></i>${sw(level > 0, `zigbee|${level > 0 ? 'off' : 'on'}|${d.slug}`, label)}</div>`;
+  }
+
+  // Redraws room cards after a live update without pulling a slider out from under a finger.
+  let sliding = false, redrawWaiting = false, redrawTimer;
+  function redrawRooms() {
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(() => {
+      redrawWaiting = sliding;
+      if (sliding) return;
+      const el = document.activeElement;
+      const focus = el?.id === 'room-search' ? '#room-search' : el?.dataset?.slug ? `input[data-slug="${CSS.escape(el.dataset.slug)}"]` : '';
+      const caret = focus === '#room-search' ? el.selectionStart : null;
+      if (state.view === 'overview') rOverviewRooms();
+      else if (state.view === 'rooms') rRoomsView();
+      rLede();
+      const again = focus && $(focus);
+      if (again) { again.focus({ preventScroll: true }); if (caret != null) again.setSelectionRange(caret, caret); }
+    }, 120);
+  }
+
+  // Live events can be dropped when many lights change at once, so finish with the full picture.
+  let resyncTimer;
+  function resyncSoon() {
+    clearTimeout(resyncTimer);
+    resyncTimer = setTimeout(async () => { try { applyHubState(await apiJSON('/api/state')); redrawRooms(); } catch {} }, 2000);
+  }
+
+  async function zigbeeExec(args) {
+    redrawRooms();
+    toast(`hctl ${args.join(' ')}`);
+    try { await hctlExec(args); } catch {
+      // The light never confirmed, so drop the optimistic level and show what the hub knows.
+      try { applyHubState(await apiJSON('/api/state')); redrawRooms(); } catch {}
+    }
+  }
+
   function ingestInventory(inv) {
     state.inv = inv;
 
@@ -337,6 +421,8 @@
       };
     });
 
+    for (const r of zigbeeRooms(inv.zigbee?.devices || [])) { floorSet.add(r.floor); state.rooms.push(r); }
+
     const floorOrder = ['Living Floor', '2nd Floor', 'Downstairs', 'Exterior'];
     state.floors = [...floorSet].sort((a, b) => {
       const ia = floorOrder.indexOf(a), ib = floorOrder.indexOf(b);
@@ -394,6 +480,8 @@
       for (const [k, v] of Object.entries(st.lutron_levels)) state.levels[k] = Math.round(v);
     }
     if (st.lutron_synced) state.lightsSynced = true;
+    for (const k of Object.keys(state.levels)) if (k.startsWith('zigbee/')) delete state.levels[k];
+    for (const z of Object.values(st.zigbee || {})) applyZigbeeState(z.slug, z.online, z.state === 'on' ? (z.brightness ?? 100) : 0);
     if (st.nest_snaps && typeof st.nest_snaps === 'object') state.nestSnaps = st.nest_snaps;
     if (st.unifi) state.unifi = st.unifi;
     if (st.adt) state.adt = st.adt;
@@ -454,11 +542,11 @@
     }
 
     const rEl = $('#routines');
-    if (state.routines.length || state.rooms.length) {
+    if (state.routines.length || state.rooms.some(r => r.lutronSlug)) {
       rEl.hidden = false;
       rEl.innerHTML = state.routines.map(r =>
         `<button class="key${state.runningRoutine === r.slug ? ' on' : ''}" data-a="routine|${esc(r.slug)}"${state.runningRoutine ? ' disabled' : ''}><i></i>${esc(r.name)}</button>`
-      ).join('') + `<button class="key subtle" data-a="capture-routine" title="Save current room lights as a routine">+ Capture</button>`;
+      ).join('') + (state.rooms.some(r => r.lutronSlug) ? `<button class="key subtle" data-a="capture-routine" title="Save current room lights as a routine">+ Capture</button>` : '');
     } else {
       rEl.hidden = true;
     }
@@ -467,8 +555,8 @@
 
   function rLede() {
     const bits = [];
-    if (state.lightsSynced) {
-      const on = Object.entries(state.levels).filter(([k, v]) => v > 0 && !/\/shade/i.test(k)).length;
+    if (state.lightsSynced || Object.keys(state.zigbee).length) {
+      const on = Object.entries(state.levels).filter(([k, v]) => v > 0 && (k.startsWith('zigbee/') ? zigDev(k)?.kind === 'light' : !/\/shade/i.test(k))).length;
       bits.push(on ? `${on} lights on` : 'all lights off');
     }
     const locks = state.doors.filter(d => d.kind === 'lock');
@@ -810,7 +898,9 @@
     const shadeActs = r.shades.length >= 2
       ? `<button class="mini-btn" data-a="room-shades|open|${esc(r.lutronSlug)}" title="Open all shades">↑</button><button class="mini-btn" data-a="room-shades|close|${esc(r.lutronSlug)}" title="Close all shades">↓</button>`
       : '';
-    const lightAct = r.lights.length
+    const lightAct = r.floor === 'Zigbee' && !r.zigbeeGroup ? '' : r.zigbeeGroup
+      ? `<button class="mini-btn" data-a="zigbee|${lightsOn ? 'off' : 'on'}|${esc(r.zigbeeGroup)}">${lightsOn ? 'Off' : 'On'}</button>`
+      : r.lights.length
       ? (lightsOn > 0
           ? `<button class="mini-btn" data-a="room-off|${esc(r.lutronSlug)}">Off</button>`
           : `<button class="mini-btn" data-a="room-on|${esc(r.lutronSlug)}">On</button>`)
@@ -830,8 +920,8 @@
       </div>
       ${climateHTML}
       ${aqHTML}
-      <div class="room-loads">
-        ${r.lights.map(ls => slider('lutron-light', ls, prettyLoadName(ls), state.levels[ls], 'light')).join('')}
+      <div class="room-loads${r.floor === 'Zigbee' ? ' zigbee' : ''}">
+        ${r.lights.map(ls => ls.startsWith('zigbee/') ? zigbeeRow(ls, r.name) : slider('lutron-light', ls, prettyLoadName(ls), state.levels[ls], 'light')).join('')}
         ${r.shades.map(ss => slider('lutron-shade', ss, prettyLoadName(ss), state.levels[ss], 'shade')).join('')}
       </div>
       ${mediaHTML}
@@ -843,7 +933,7 @@
     if (!state.rooms.length) { wrap.hidden = true; return; }
     wrap.hidden = false;
     const syncBtn = $('#btn-sync-lights');
-    if (syncBtn) { syncBtn.disabled = state.lightsSyncing; syncBtn.textContent = state.lightsSyncing ? 'Syncing…' : 'Sync lights'; }
+    if (syncBtn) { syncBtn.hidden = !state.inv?.lutron?.configured; syncBtn.disabled = state.lightsSyncing; syncBtn.textContent = state.lightsSyncing ? 'Syncing…' : 'Sync lights'; }
 
     let favs = state.rooms.filter(r => state.favRooms.has(r.favKey));
     if (!favs.length) favs = state.rooms.slice(0, 6);
@@ -876,7 +966,7 @@
           <p class="lede">${state.rooms.length} rooms · star any room to feature it on Overview</p>
         </div>
         <div class="block-acts">
-          <button class="btn" data-a="sync-lights"${state.lightsSyncing ? ' disabled' : ''}>${state.lightsSyncing ? 'Syncing…' : 'Sync live levels'}</button>
+          <button class="btn" data-a="sync-lights"${state.inv?.lutron?.configured ? '' : ' hidden'}${state.lightsSyncing ? ' disabled' : ''}>${state.lightsSyncing ? 'Syncing…' : 'Sync live levels'}</button>
         </div>
       </div>
       <div class="toolbar">
@@ -1966,11 +2056,18 @@
       }
       return;
     }
+    if (ev.source === 'state' && ev.kind === 'zigbee') {
+      applyZigbeeState(ev.device, ev.value !== 'offline', Number(ev.value) || 0);
+      redrawRooms();
+      resyncSoon();
+      return;
+    }
     if (ev.source === 'state' && ev.kind === 'updated') {
       try {
         const st = await apiJSON('/api/state');
         applyHubState(st);
         rHeader();
+        if (ev.device === 'zigbee') { redrawRooms(); return; }
         if (state.view === 'overview') { rPool(); rOverviewRooms(); rOverviewAudio(); rDoors(); }
         else if (state.view === 'rooms') rRoomsView();
         else if (state.view === 'systems') { rSystemsView(); loadAudit(); loadRules(); }
@@ -2196,6 +2293,10 @@
       rLede();
       const args = ['lutron', 'light', 'on', rSlug];
       toast(`hctl ${args.join(' ')}`); await hctlExec(args);
+    },
+    async zigbee(mode, target) {
+      setZigLevel(`zigbee/${target}`, mode === 'on' ? 100 : 0);
+      await zigbeeExec(['zigbee', mode, target]);
     },
     async 'room-shades'(dir, rSlug) {
       const room = state.rooms.find(r => r.lutronSlug === rSlug);
@@ -2573,6 +2674,8 @@
   });
 
   /* ---------- Events & Theme ---------- */
+  document.addEventListener('pointerdown', e => { sliding = !!e.target.closest('[data-sl]'); });
+  for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { sliding = false; if (redrawWaiting) redrawRooms(); });
   document.addEventListener('click', e => {
     const btn = e.target.closest('[data-a]');
     if (!btn || btn.disabled) return;
@@ -2606,6 +2709,11 @@
     if (!sl) return;
     const v = Number(sl.value), kind = sl.dataset.sl, target = sl.dataset.slug;
     let args;
+    if (kind === 'zigbee') {
+      setZigLevel(target, v);
+      await zigbeeExec(['zigbee', 'set', target.slice('zigbee/'.length), String(v)]);
+      return;
+    }
     if (kind === 'lutron-light') {
       state.levels[target] = v; args = ['lutron', 'light', 'set', target, String(v)]; rLede();
     } else if (kind === 'lutron-shade') {
