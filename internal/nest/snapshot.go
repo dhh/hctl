@@ -136,12 +136,9 @@ func captureWebRTCSnapshot(ctx context.Context, dev Device) ([]byte, error) {
 		return nil, err
 	}
 
-	h264Ch := make(chan []byte, 1)
+	h264Ch := make(chan []byte, 8) // keyframes; the first ones are often damaged
 	errCh := make(chan error, 1)
 	var once sync.Once
-	finishData := func(b []byte) {
-		once.Do(func() { h264Ch <- b })
-	}
 	finishErr := func(e error) {
 		once.Do(func() { errCh <- e })
 	}
@@ -248,15 +245,21 @@ func captureWebRTCSnapshot(ctx context.Context, dev Device) ([]byte, error) {
 					idr.Write(chunk)
 				}
 
-				if inIDR && pkt.Marker && idr.Len() > 0 && len(sps) > 0 {
+				if inIDR && pkt.Marker {
+					inIDR = false
+					if idr.Len() == 0 || len(sps) == 0 {
+						continue
+					}
 					var full bytes.Buffer
 					full.Write(sps)
 					if len(pps) > 0 {
 						full.Write(pps)
 					}
 					full.Write(idr.Bytes())
-					finishData(full.Bytes())
-					return
+					select {
+					case h264Ch <- full.Bytes():
+					default: // still decoding earlier ones
+					}
 				}
 			}
 		}()
@@ -288,16 +291,31 @@ func captureWebRTCSnapshot(ctx context.Context, dev Device) ([]byte, error) {
 		return nil, fmt.Errorf("set remote SDP answer: %w", err)
 	}
 
-	var h264Frame []byte
-	select {
-	case h264Frame = <-h264Ch:
-	case err := <-errCh:
-		return nil, err
-	case <-ctx.Done():
-		return nil, fmt.Errorf("timed out waiting for live video frame from %s", dev.Name)
+	jpg, err := firstIntactFrame(ctx, h264Ch, errCh, decodeH264ToJPEG)
+	if err != nil {
+		return nil, fmt.Errorf("live video frame from %s: %w", dev.Name, err)
 	}
+	return jpg, nil
+}
 
-	return decodeH264ToJPEG(ctx, h264Frame)
+// firstIntactFrame decodes keyframes until one is undamaged. Joining a stream midway, or a change of
+// its resolution, leaves keyframes with missing parts.
+func firstIntactFrame(ctx context.Context, frames <-chan []byte, errs <-chan error, decode func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+	var lastErr error
+	for {
+		select {
+		case f := <-frames:
+			jpg, err := decode(ctx, f)
+			if err == nil {
+				return jpg, nil
+			}
+			lastErr = err
+		case err := <-errs:
+			return nil, errors.Join(err, lastErr)
+		case <-ctx.Done():
+			return nil, errors.Join(errors.New("timed out"), lastErr)
+		}
+	}
 }
 
 func splitAnnexBNALs(b []byte) [][]byte {
@@ -347,9 +365,11 @@ func extractSpropParameterSets(sdp string) []byte {
 	return nil
 }
 
+// decodeH264ToJPEG fails on a damaged frame, which ffmpeg would otherwise fill up with grey.
 func decodeH264ToJPEG(ctx context.Context, annexB []byte) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
+		"-xerror", "-err_detect", "explode",
 		"-f", "h264", "-i", "pipe:0",
 		"-frames:v", "1",
 		"-q:v", "2",
