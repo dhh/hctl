@@ -9,6 +9,7 @@ Single-binary, agent-friendly Go CLI and Tailscale house hub for smart-home cont
 | Command | Service |
 |---|---|
 | `hctl lutron` | Lutron HomeWorks QS / RadioRA 2 lights, shades, keypads & contact closures |
+| `hctl hue` | Philips Hue lights, rooms, scenes & sensors (local API v2) |
 | `hctl pool` | Jandy iAquaLink pool & spa |
 | `hctl wiim` | WiiM / Linkplay local speakers & multiroom audio |
 | `hctl messana` | Messana mControl / mBox local radiant HVAC |
@@ -33,6 +34,20 @@ Single-binary, agent-friendly Go CLI and Tailscale house hub for smart-home cont
 ./bin/build      # builds dist/hctl
 ./bin/install    # builds and installs ~/.local/bin/hctl (override with PREFIX=...)
 ```
+
+## Philips Hue
+
+```bash
+hctl hue pair                    # then press the link button on the bridge
+hctl hue status                  # rooms and zones, live
+hctl hue set living-room 30      # percent, or +10 / -10
+hctl hue temp living-room 2700   # kelvin
+hctl hue color desk-lamp "#ff8800"
+hctl hue scene living-room relax
+hctl hue sensors                 # motion, temperature, battery
+```
+
+`hue pair` finds the bridge through `discovery.meethue.com`; pass an IP (`hctl hue pair 192.168.1.10`) to skip that. All control stays on your LAN. The bridge certificate is pinned when pairing.
 
 ## Agent Discovery & Skill
 

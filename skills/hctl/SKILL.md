@@ -1,7 +1,8 @@
 ---
 name: hctl
 description: |
-  Control and inspect the user's smart home via the `hctl` CLI: Lutron lights,
+  Control and inspect the user's smart home via the `hctl` CLI: Philips Hue lights,
+  rooms, and scenes; Lutron lights,
   shades/blinds, and doors/gates; Messana HVAC zones, temperatures, and schedules;
   Jandy iAquaLink pool and spa/jacuzzi; WiiM multiroom speakers; August smart locks;
   Ring doorbells, cameras, snapshots, gate controllers, and modes; Google Home / Nest
@@ -44,6 +45,8 @@ triggers:
   - gate
   - garage
   - lutron
+  - hue
+  - scene
   - control4
   - c4
   - apple tv
@@ -79,6 +82,7 @@ triggers:
 ## Service Notes
 
 - **Lutron:** Lights and shades accept room slugs or `room/device` slugs (e.g. `office/ceiling`). Contact closures (`hctl lutron ccos`) control physical doors/gates like `garage-door` and `car-gate` via `hctl lutron cco trigger <exact-slug>` (generic `lutron set` excludes CCOs and `cco trigger` rejects ambiguous targets).
+- **Philips Hue:** `hctl hue on|off|toggle <room|light|all>`, `hctl hue set <target> <0-100|+N|-N>`, `hctl hue temp <target> <kelvin>`, `hctl hue color <target> <#rrggbb>`, `hctl hue scene <room> <scene>`, and `hctl hue status|lights|scenes|sensors --json`. Ambiguous names are rejected with the matching slugs.
 - **Messana:** `hctl messana set <zone|all> <temp|+N|-N> [--heat|--cool]` automatically pauses an active schedule so the override sticks (pass `--keep-schedule` to leave the schedule running). Analyze recorded temperature, duty cycle, and overshoot with `hctl messana history [zone,...] [--range 6h|24h|7d|30d] [--csv|--json]`.
 - **Pool:** `hctl pool status|light|pump|heater|temp|aux|scene` refuses blind toggles when the controller is offline.
 - **WiiM:** Multiroom groups (`hctl wiim group <leader> <follower...>`, `hctl wiim groups`) route Spotify Connect / AirPlay through the **leader** speaker name.

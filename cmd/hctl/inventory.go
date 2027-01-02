@@ -14,6 +14,7 @@ import (
 	"github.com/dhh/hctl/internal/awair"
 	"github.com/dhh/hctl/internal/c4"
 	"github.com/dhh/hctl/internal/config"
+	"github.com/dhh/hctl/internal/hue"
 	"github.com/dhh/hctl/internal/kef"
 	"github.com/dhh/hctl/internal/lgtv"
 	"github.com/dhh/hctl/internal/lutron"
@@ -29,6 +30,7 @@ import (
 
 type HouseInventory struct {
 	Lutron     LutronInventory   `json:"lutron"`
+	Hue        HueInventory      `json:"hue"`
 	Pool       PoolInventory     `json:"pool"`
 	WiiM       WiiMInventory     `json:"wiim"`
 	Messana    MessanaInventory  `json:"messana"`
@@ -180,6 +182,16 @@ type AVRInventory struct {
 	Receivers  []avr.Receiver `json:"receivers,omitempty"`
 }
 
+type HueInventory struct {
+	Configured bool         `json:"configured"`
+	Cached     bool         `json:"cached"`
+	Commands   []string     `json:"commands"`
+	Rooms      []hue.Target `json:"rooms,omitempty"`
+	Lights     []hue.Target `json:"lights,omitempty"`
+	Scenes     []hue.Scene  `json:"scenes,omitempty"`
+	Sensors    []hue.Sensor `json:"sensors,omitempty"`
+}
+
 type MyQInventory struct {
 	Configured bool       `json:"configured"`
 	Cached     bool       `json:"cached"`
@@ -220,6 +232,9 @@ func runInventory(ctx context.Context, args []string) error {
 		run("wiim", func() error { _, err := wiim.Discover(ctx); return err })
 		run("lgtv", func() error { _, err := lgtv.Discover(ctx); return err })
 		run("atv", func() error { _, err := atv.Discover(ctx); return err })
+		if hue.IsConfigured() {
+			run("hue", func() error { _, err := hue.Sync(ctx); return err })
+		}
 		if lutron.IsConfigured() {
 			run("lutron", func() error {
 				cfg, err := lutron.LoadConfig()
@@ -542,6 +557,21 @@ func buildInventory() HouseInventory {
 		inv.Awair.Monitors = mons
 	}
 
+	inv.Hue = HueInventory{
+		Configured: hue.IsConfigured(),
+		Commands: []string{
+			"hctl hue status|lights|scenes|sensors [room] [--json]",
+			"hctl hue on|off|toggle <room|light|all>",
+			"hctl hue set <room|light|all> <0-100|+N|-N>",
+			"hctl hue temp <room|light|all> <2000-6500> | hctl hue color <room|light|all> <#rrggbb>",
+			"hctl hue scene <room> <scene>",
+		},
+	}
+	if hc, err := hue.LoadCache(); err == nil && (len(hc.Rooms) > 0 || len(hc.Lights) > 0) {
+		inv.Hue.Cached = true
+		inv.Hue.Rooms, inv.Hue.Lights, inv.Hue.Scenes, inv.Hue.Sensors = hc.Rooms, hc.Lights, hc.Scenes, hc.Sensors
+	}
+
 	inv.KEF = KEFInventory{
 		Configured: kef.IsConfigured(),
 		Commands: []string{
@@ -739,6 +769,11 @@ func printInventoryHuman(inv HouseInventory) {
 			names = append(names, fmt.Sprintf("%s (%s %s @ %s)", r.Slug, r.Brand, r.Model, r.IP))
 		}
 		fmt.Printf("  %d receivers: %s\n", len(names), strings.Join(names, ", "))
+	}
+
+	fmt.Printf("\nHUE [%s]\n", statusTag(inv.Hue.Configured, inv.Hue.Cached))
+	for _, r := range inv.Hue.Rooms {
+		fmt.Printf("  %-24s %s (%s)\n", r.Slug, r.Name, r.Kind)
 	}
 
 	fmt.Printf("\nMYQ [%s]\n", statusTag(inv.MyQ.Configured, inv.MyQ.Cached))
